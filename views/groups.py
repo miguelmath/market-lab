@@ -67,16 +67,22 @@ with st.container(border=True):
         st.info("No shared portfolios in this group yet. Portfolios saved with **Share with my groups** "
                 "switched on appear here.", icon=":material/folder_shared:")
     else:
-        tickers = sorted({h["ticker"] for p in ports for h in p["holdings"]})
-        prices = s.prices_for(tickers) if tickers else pd.DataFrame()
-        latest = prices.ffill().iloc[-1] if len(prices) else pd.Series(dtype=float)
+        # each portfolio is valued in its own currency; the ranking uses % returns, so it's fair across currencies
+        by_ccy = {}
+        for p in ports:
+            p["_ccy"] = p["settings"].get("currency", "USD")
+            by_ccy.setdefault(p["_ccy"], set()).update(h["ticker"] for h in p["holdings"])
+        px_by = {c: (s.prices_for(sorted(t), base=c) if t else pd.DataFrame()) for c, t in by_ccy.items()}
         rows = []
         for p in ports:
+            px_c = px_by[p["_ccy"]]
+            latest = px_c.ffill().iloc[-1] if len(px_c) else pd.Series(dtype=float)
             table, value = value_holdings(p["holdings"], p["cash"], latest)
             p["_table"], p["_value"] = table, value
-            rows.append({"Member": p["username"], "Portfolio": p["name"],
-                         "Started": p["created_at"].date(), "Start value": p["start_value"],
-                         "Value now": value,
+            rows.append({"Member": p["username"], "Portfolio": p["name"], "Currency": p["_ccy"],
+                         "Started": p["created_at"].date(),
+                         "Start value": money(p["start_value"], ccy=p["_ccy"]),
+                         "Value now": money(value, ccy=p["_ccy"]),
                          "Return": value / p["start_value"] - 1 if p["start_value"] else 0.0,
                          "Assets": ", ".join(h["ticker"] for h in p["holdings"])})
         board = pd.DataFrame(rows).sort_values("Return", ascending=False).reset_index(drop=True)
@@ -84,10 +90,10 @@ with st.container(border=True):
         board.index.name = "Rank"
 
         st.markdown("#### Leaderboard")
-        st.caption("Ranked by return since each portfolio was started, at the latest prices.")
+        st.caption("Ranked by return since each portfolio was started, at the latest prices. Each portfolio is "
+                   "valued in its own currency, so returns compare fairly across members.")
         c1, c2 = st.columns([3, 2])
-        c1.dataframe(board.style.format({"Start value": money, "Value now": money,
-                                         "Return": "{:+.1%}"}), width="stretch")
+        c1.dataframe(board.style.format({"Return": "{:+.1%}"}), width="stretch")
         c2.plotly_chart(plots.return_bars([f"{r.Member} · {r.Portfolio}" for r in board.itertuples()],
                                           list(board["Return"])), width="stretch")
 
@@ -98,7 +104,8 @@ with st.container(border=True):
         c1, c2 = st.columns([3, 2])
         if len(p["_table"]):
             c1.dataframe(p["_table"][["Value now", "Weight", "Return"]].style.format(
-                {"Value now": money, "Weight": "{:.1%}", "Return": "{:+.1%}"}), width="stretch")
+                {"Value now": lambda v: money(v, ccy=p["_ccy"]), "Weight": "{:.1%}", "Return": "{:+.1%}"}),
+                width="stretch")
             alloc = p["_table"]["Value now"].copy()
             if p["cash"] > 0:
                 alloc["Cash"] = p["cash"]
@@ -114,4 +121,3 @@ with st.expander("Leave this group"):
             st.session_state.pop("group_pick", None)
             st.rerun()
 
-st.caption(f"Total shared value in this group: {money(sum(p.get('_value', 0) for p in ports))}" if ports else "")

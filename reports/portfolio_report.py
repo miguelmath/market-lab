@@ -19,6 +19,7 @@ from analytics import montecarlo as mc
 from analytics.returns import get_returns
 from analytics.risk import drawdown, risk_contributions
 from analytics.snapshot import snapshot_table
+from data.fx import symbol as ccy_symbol
 from backtest.engine import BacktestParams, run_backtest
 from backtest.robustness import rolling_sharpe
 from portfolio.optimise import METHODS, fixed_weight_signal, optimise
@@ -27,7 +28,6 @@ from portfolio.valuation import value_holdings
 from reports import plots
 from strategies import momentum
 
-CUR = "$"
 
 # --------------------------------------------------------------------------
 # What every metric means (shown next to the numbers and in the glossary)
@@ -84,7 +84,8 @@ COLUMN_HELP = {
 # --------------------------------------------------------------------------
 # Calculations
 # --------------------------------------------------------------------------
-def build_report(p, prices, bench, bench_name, params, source, owner=None, mc_horizon=21, mc_block=5):
+def build_report(p, prices, bench, bench_name, params, source, owner=None, mc_horizon=21, mc_block=5,
+                 currency="USD"):
     """
     p        : saved-portfolio dict from the database
     prices   : DataFrame of prices for the portfolio's assets
@@ -93,7 +94,8 @@ def build_report(p, prices, bench, bench_name, params, source, owner=None, mc_ho
     """
     rep = {"name": p["name"], "owner": owner, "note": p.get("note", ""), "source": source,
            "created": p["created_at"], "updated": p["updated_at"], "bench_name": bench_name,
-           "generated": dt.datetime.now().strftime("%d %b %Y %H:%M"), "notes": []}
+           "generated": dt.datetime.now().strftime("%d %b %Y %H:%M"), "notes": [],
+           "currency": currency, "sym": ccy_symbol(currency)}
     assets = [h["ticker"] for h in p["holdings"] if h["ticker"] in prices.columns]
     missing = [h["ticker"] for h in p["holdings"] if h["ticker"] not in prices.columns]
     if missing:
@@ -192,6 +194,7 @@ def build_report(p, prices, bench, bench_name, params, source, owner=None, mc_ho
     rep["fig_hist"] = plots.histogram(final, "Distribution of simulated returns", marker=0)
 
     rep["settings"] = {
+        "Currency": f"{currency}: all prices converted into it, so foreign assets include exchange-rate moves",
         "Price source": source,
         "Benchmark": bench_name,
         "Rebalancing (history)": {"W-FRI": "Weekly", "ME": "Monthly", "D": "Daily"}.get(params.rebalance, params.rebalance),
@@ -207,13 +210,16 @@ def build_report(p, prices, bench, bench_name, params, source, owner=None, mc_ho
 # --------------------------------------------------------------------------
 # HTML rendering
 # --------------------------------------------------------------------------
+_SYM = ["$"]      # set by render_html to the report's currency symbol
+
+
 def _money(x, signed=False):
     if x is None or x != x:
         return "–"
     if abs(x) < 0.5:
         x = 0.0
     sign = "+" if signed and x > 0 else ("-" if x < 0 else "")
-    return f"{sign}{CUR}{abs(x):,.0f}"
+    return f"{sign}{_SYM[0]}{abs(x):,.0f}"
 
 
 def _pct(x, signed=False, d=1):
@@ -298,6 +304,7 @@ footer { margin-top: 48px; color: var(--muted); font-size: 12.5px; border-top: 1
 def render_html(rep, embed_plotly=True):
     """Full HTML page. embed_plotly=True puts the chart library inside the file so it works offline."""
     e = html.escape
+    _SYM[0] = rep.get("sym", "$")
     js = (f"<script>{get_plotlyjs()}</script>" if embed_plotly
           else f'<script src="https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"></script>')
     sec = []
@@ -313,7 +320,8 @@ def render_html(rep, embed_plotly=True):
     owner = f" · {e(rep['owner'])}" if rep.get("owner") else ""
     note = f"<p class='sub'>Note: {e(rep['note'])}</p>" if rep.get("note") else ""
     head = (f"<header><h1>{e(rep['name'])}</h1>"
-            f"<p class='sub'>Portfolio report{owner} · prices to {e(rep['price_date'])} · "
+            f"<p class='sub'>Portfolio report{owner} · in {e(rep.get('currency', 'USD'))} · "
+            f"prices to {e(rep['price_date'])} · "
             f"generated {e(rep['generated'])}</p>{note}</header>")
 
     toc = [("summary", "Summary"), ("holdings", "Holdings"), ("risk", "Risk today"), ("assets", "Assets"),

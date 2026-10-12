@@ -26,11 +26,38 @@ TICKERS = list(UNIVERSE.keys())
 # Ready-made baskets for the app's dropdown
 PRESETS = {
     "Cross-asset core (10 ETFs)": TICKERS,
+    "Cross-asset core, UK-listed (UCITS)": ["VUSA.L", "VEUR.L", "VJPN.L", "VFEM.L", "ISF.L", "IGLT.L", "INXG.L",
+                                            "IGLS.L", "SGLN.L", "CMOD.L"],
+    "UK-listed ETFs (UCITS)": ["VWRL.L", "SWDA.L", "CSPX.L", "VUSA.L", "ISF.L", "VUKE.L", "VEUR.L", "VJPN.L",
+                               "VFEM.L", "EIMI.L", "IGLT.L", "INXG.L", "IGLS.L", "AGGG.L", "ERNS.L", "SGLN.L",
+                               "IGLN.L", "CMOD.L"],
+    "Country ETFs (US-listed)": ["EWU", "EWG", "EWQ", "EWI", "EWP", "EWL", "EWJ", "EWC", "EWA", "EWZ", "EWW",
+                                 "INDA", "FXI", "EWY", "EWT"],
+    "Local exchanges worldwide": ["ISF.L", "EXS1.DE", "EXSA.DE", "1306.T", "2800.HK", "XIU.TO", "STW.AX"],
     "US sectors": ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLU", "XLB", "XLRE", "XLC"],
     "Global equity indices": ["SPY", "EFA", "EEM", "EWU", "EWJ", "EWG", "FXI", "INDA"],
     "Commodities": ["GLD", "SLV", "USO", "UNG", "DBA", "CPER", "DBC"],
     "Bonds & rates": ["SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "EMB"],
 }
+
+# Plain-English names for tickers shown in pickers (anything else shows as its ticker)
+TICKER_NAMES = {
+    **UNIVERSE,
+    "VUSA.L": "US equities (S&P 500, £)", "CSPX.L": "US equities (S&P 500, $)", "VWRL.L": "World equities",
+    "SWDA.L": "Developed world equities", "ISF.L": "UK equities (FTSE 100)", "VUKE.L": "UK equities (FTSE 100)",
+    "VEUR.L": "Europe equities", "VJPN.L": "Japan equities", "VFEM.L": "EM equities", "EIMI.L": "EM equities",
+    "IGLT.L": "UK gilts", "INXG.L": "UK index-linked gilts", "IGLS.L": "UK short gilts (0-5y)",
+    "AGGG.L": "Global bonds (£ hedged)", "ERNS.L": "£ ultrashort bonds (cash-like)", "SGLN.L": "Gold (£)",
+    "IGLN.L": "Gold ($)", "CMOD.L": "Commodities",
+    "EWU": "UK", "EWG": "Germany", "EWQ": "France", "EWI": "Italy", "EWP": "Spain", "EWL": "Switzerland",
+    "EWJ": "Japan", "EWC": "Canada", "EWA": "Australia", "EWZ": "Brazil", "EWW": "Mexico", "INDA": "India",
+    "FXI": "China", "EWY": "South Korea", "EWT": "Taiwan",
+    "EXS1.DE": "Germany (DAX, €)", "EXSA.DE": "Europe (STOXX 600, €)", "1306.T": "Japan (TOPIX, ¥)",
+    "2800.HK": "Hong Kong (Hang Seng, HK$)", "XIU.TO": "Canada (TSX 60, C$)", "STW.AX": "Australia (ASX 200, A$)",
+    "SHY": "US short Treasuries", "TIP": "US inflation-linked bonds", "IJS": "US small-cap value",
+}
+
+BASE_CURRENCY = "GBP"      # currency every price and amount is shown in (changeable in the sidebar)
 
 START_DATE = "2006-01-01"
 END_DATE = None            # None = up to today

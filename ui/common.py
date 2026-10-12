@@ -13,14 +13,22 @@ import streamlit as st
 
 import config
 from backtest.engine import BacktestParams, run_backtest
-from data import fetch
+from data import fetch, fx
 from portfolio.optimise import fixed_weight_signal
 from portfolio.sizing import SizingParams
 from store.db import Store, database_url
 from strategies.registry import STRATEGIES
 
 REBAL_OPTIONS = {"Weekly (Friday)": "W-FRI", "Monthly": "ME", "Daily": "D"}
-CUR = "$"   # US-listed ETFs are priced in dollars
+
+
+def base_currency():
+    """The currency everything is shown in (sidebar → Currency)."""
+    return st.session_state.get("base_ccy", config.BASE_CURRENCY)
+
+
+def cur_symbol(ccy=None):
+    return fx.symbol(ccy or base_currency())
 
 # Extra "strategy" offered when a portfolio is the research subject: just hold its weights.
 HELD = "My portfolio, as held"
@@ -37,10 +45,20 @@ DATA_ERROR = ("Yahoo Finance sometimes limits requests. Wait a minute and refres
 # click, so caching stops us re-downloading or re-simulating each time.
 # ---------------------------------------------------------------------------
 
+@st.cache_data(show_spinner=False, ttl=24 * 3600)
+def ticker_currencies(tickers):
+    """Trading currency of each ticker, e.g. {'VUSA.L': 'GBp', 'SPY': 'USD'}."""
+    return fx.lookup_currencies(list(tickers))
+
+
 @st.cache_data(show_spinner="Downloading prices…", ttl=3600)
-def load_prices(source, tickers, start, end, csv_bytes=None):
+def load_prices(source, tickers, start, end, csv_bytes=None, base="USD"):
+    """Prices converted into the base currency (Yahoo source); other sources are used as given."""
     if source == "Yahoo Finance":
-        return fetch.get_prices(list(tickers), start, end)
+        px = fetch.get_prices(list(tickers), start, end)
+        ccys = ticker_currencies(tuple(px.columns))
+        converted, _ = fx.to_base(px, base, start, end, currencies=ccys)
+        return converted.dropna(how="all")
     if source == "Upload CSV":
         df = fetch.load_csv(io.BytesIO(csv_bytes))
         df = df.loc[start:end] if end else df.loc[start:]
@@ -126,13 +144,25 @@ def page_header(title, subtitle=None):
         st.caption(subtitle)
 
 
-def money(x, signed=False):
+def money(x, signed=False, ccy=None):
     if x is None or x != x:
         return "–"
     if abs(x) < 0.5:                 # avoid "-$0" from rounding noise
         x = 0.0
     sign = "+" if signed and x > 0 else ("-" if x < 0 else "")
-    return f"{sign}{CUR}{abs(x):,.0f}"
+    return f"{sign}{cur_symbol(ccy)}{abs(x):,.0f}"
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def latest_rate(ccy, base, source):
+    """How many units of `base` one unit of `ccy` buys today (1.0 offline)."""
+    if ccy == base or source != "Yahoo Finance":
+        return 1.0
+    try:
+        start = str((pd.Timestamp.today() - pd.Timedelta(days=14)).date())
+        return float(fx.download_rates({ccy}, base, start)[ccy].dropna().iloc[-1])
+    except Exception:
+        return float("nan")
 
 
 def section(title, caption=None):
@@ -147,12 +177,13 @@ def section(title, caption=None):
 
 class Settings:
     def __init__(self, source, requested, start, end, benchmark, strategy, params, trade_start, csv_bytes,
-                 subject_label="Research universe", weights=None):
+                 subject_label="Research universe", weights=None, base="USD"):
         self.source, self.requested, self.start, self.end = source, requested, start, end
         self.benchmark, self.strategy, self.params = benchmark, strategy, params
         self.trade_start, self.csv_bytes = trade_start, csv_bytes
         self.subject_label = subject_label
         self.weights = weights            # dict ticker -> weight when a portfolio is the subject
+        self.base = base                  # currency all prices are converted into
         self._loaded = None
 
     @property
@@ -184,7 +215,7 @@ class Settings:
         if self.source == "Upload CSV":
             to_load = ()
         try:
-            allpx = load_prices(self.source, to_load, self.start, self.end, self.csv_bytes)
+            allpx = load_prices(self.source, to_load, self.start, self.end, self.csv_bytes, self.base)
         except Exception as e:
             st.error(f"Could not load data: {e}\n\n{DATA_ERROR}")
             st.stop()
@@ -212,8 +243,8 @@ class Settings:
     def tickers(self):
         return self._load()[2]
 
-    def prices_for(self, tickers):
-        """Prices for any list of tickers (used by the portfolio pages)."""
+    def prices_for(self, tickers, base=None):
+        """Prices for any list of tickers in `base` currency (default: the sidebar's)."""
         tickers = tuple(dict.fromkeys(t.strip().upper() for t in tickers if t and t.strip()))
         if not tickers:
             return pd.DataFrame()
@@ -221,7 +252,7 @@ class Settings:
             st.info("Upload a CSV of prices under **Settings → Data** in the sidebar to continue.")
             st.stop()
         try:
-            px = load_prices(self.source, tickers, self.start, self.end, self.csv_bytes)
+            px = load_prices(self.source, tickers, self.start, self.end, self.csv_bytes, base or self.base)
         except Exception as e:
             st.error(f"Could not load prices: {e}\n\n{DATA_ERROR}")
             st.stop()
@@ -289,6 +320,15 @@ def sidebar():
 
     sb.markdown("#### Settings")
     sb.caption("Used by every page. Defaults come from your rulebook in config.py.")
+
+    # ---- currency -------------------------------------------------------
+    if "base_ccy_next" in st.session_state:             # set when opening a saved portfolio
+        st.session_state["base_ccy"] = st.session_state.pop("base_ccy_next")
+    st.session_state.setdefault("base_ccy", config.BASE_CURRENCY)
+    base = sb.selectbox("Currency", list(fx.CURRENCIES), key="base_ccy",
+                        format_func=lambda c: f"{c} ({fx.symbol(c).strip()})",
+                        help="Every price, amount and return is converted into this currency, so foreign "
+                             "assets include the effect of exchange-rate moves.")
 
     # ---- data -----------------------------------------------------------
     csv_bytes = None
@@ -371,7 +411,7 @@ def sidebar():
         sb.warning("Synthetic demo data: results are meaningless for real decisions.", icon=":material/science:")
 
     return Settings(source, requested, str(start), str(end), benchmark, strategy, params,
-                    str(trade_start) if trade_start else None, csv_bytes, subject_label, weights)
+                    str(trade_start) if trade_start else None, csv_bytes, subject_label, weights, base)
 
 
 def subject_note(s):

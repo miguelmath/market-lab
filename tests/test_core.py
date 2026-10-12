@@ -115,3 +115,19 @@ def test_portfolio_report_contains_every_section():
         assert section in page
     for metric in ["Sharpe", "Max drawdown", "VaR 95%"]:
         assert METRIC_HELP[metric][:30] in page
+
+
+def test_currency_conversion_handles_pence_and_fx():
+    from data import fx
+    idx = pd.bdate_range("2024-01-01", periods=3)
+    prices = pd.DataFrame({"VUSA.L": [8000.0, 8100.0, 8200.0],     # pence
+                           "SPY": [400.0, 404.0, 408.0],             # dollars
+                           "EXS1.DE": [150.0, 150.0, 150.0]}, index=idx)
+    ccys = {"VUSA.L": "GBp", "SPY": "USD", "EXS1.DE": "EUR"}
+    rates = pd.DataFrame({"USD": [0.80, 0.80, 0.75], "EUR": [0.86, 0.86, 0.86]}, index=idx)  # into GBP
+    out = fx.convert(prices, ccys, "GBP", rates)
+    assert out["VUSA.L"].iloc[0] == pytest.approx(80.0)            # 8000p = £80
+    assert out["SPY"].iloc[2] == pytest.approx(408 * 0.75)         # dollar moves change the £ value
+    assert out["EXS1.DE"].iloc[0] == pytest.approx(150 * 0.86)
+    assert fx.guess_currency("7203.T") == "JPY" and fx.guess_currency("AAPL") == "USD"
+    assert fx.guess_currency("VWRL.L") == "GBp" and fx.major("GBp") == ("GBP", 100)

@@ -64,7 +64,7 @@ def page(s):
 
     st.subheader("Orders")
     c1, c2 = st.columns([1, 3])
-    capital = c1.number_input("Account value", 1_000.0, 1e9, 100_000.0, 1_000.0)
+    capital = c1.number_input(f"Account value ({s.base})", 1_000.0, 1e9, 100_000.0, 1_000.0)
     c1.caption("Enter what you currently hold; the orders column shows what to trade.")
     if "holdings" not in st.session_state or set(st.session_state["holdings"].index) != set(w.index):
         st.session_state["holdings"] = pd.DataFrame({"Shares held": 0}, index=w.index)

@@ -9,7 +9,7 @@ from analytics.risk import drawdown, ewma_vol
 from data import fetch
 from reports import plots
 from analytics.snapshot import snapshot_table
-from ui.common import subject_note
+from ui.common import subject_note, ticker_currencies
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -19,7 +19,8 @@ def _info(ticker):
 
 def page(s):
     st.title("Market explorer")
-    st.caption("Recent performance, trend and risk for every instrument being analysed.")
+    st.caption(f"Recent performance, trend and risk for every instrument being analysed, in {s.base} "
+               "(foreign assets include exchange-rate moves).")
     subject_note(s)
     prices = s.prices.copy()
     if s.bench is not None and s.benchmark not in prices:
@@ -27,11 +28,15 @@ def page(s):
 
     st.subheader("Snapshot")
     snap = snapshot_table(prices)
+    snap = snap.rename(columns={"Last": f"Last ({s.base})"})
+    if s.source == "Yahoo Finance":
+        ccys = ticker_currencies(tuple(snap.index))
+        snap.insert(1, "Trades in", [ccys.get(t, "") for t in snap.index])
     if s.weights:
         snap.insert(0, "Weight", pd.Series(s.weights).reindex(snap.index))
     pct = ["1M", "3M", "6M", "12M", "Vol (EWMA)", "Max DD", "Below peak"] + (["Weight"] if s.weights else [])
     st.dataframe(
-        snap.style.format({**{c: "{:.1%}" for c in pct}, "Last": "{:,.2f}", "Sharpe (full)": "{:.2f}"})
+        snap.style.format({**{c: "{:.1%}" for c in pct}, f"Last ({s.base})": "{:,.2f}", "Sharpe (full)": "{:.2f}"})
         .map(lambda v: "color:#16a34a" if isinstance(v, float) and v > 0 else
              ("color:#dc2626" if isinstance(v, float) and v < 0 else ""), subset=["1M", "3M", "6M", "12M"]),
         width="stretch")

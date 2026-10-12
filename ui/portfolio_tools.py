@@ -98,7 +98,7 @@ def trades_table(current_amounts, result, capital, prices_now):
     return table
 
 
-def style_trades(table):
+def style_trades(table, ccy=None):
     def colour(v):
         return "color:#16a34a;font-weight:600" if v == "Buy" else (
             "color:#dc2626;font-weight:600" if v == "Sell" else "color:#6b7280")
@@ -109,8 +109,9 @@ def style_trades(table):
         return "color:#16a34a" if v > 0.05 else ("color:#dc2626" if v < -0.05 else "color:#6b7280")
 
     return (table.style
-            .format({"Signal": "{:+.2f}", "Now": money, "Now %": "{:.1%}", "Optimal %": "{:.1%}",
-                     "Optimal": money, "Change": lambda v: money(v, signed=True), "Shares to trade": "{:+,.2f}",
+            .format({"Signal": "{:+.2f}", "Now": lambda v: money(v, ccy=ccy), "Now %": "{:.1%}",
+                     "Optimal %": "{:.1%}", "Optimal": lambda v: money(v, ccy=ccy),
+                     "Change": lambda v: money(v, signed=True, ccy=ccy), "Shares to trade": "{:+,.2f}",
                      "Price": "{:,.2f}"}, na_rep="–")
             .map(colour, subset=["Action"]).map(sig, subset=["Signal"]))
 

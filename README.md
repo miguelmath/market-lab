@@ -27,6 +27,13 @@ portfolio selected, the strategy list adds **My portfolio, as held**, which test
 weights (rebalanced on schedule); pick any other strategy to run it on the same assets instead.
 The **Test in Research tools** buttons on the portfolio pages do this in one click.
 
+**Currency** (sidebar, default GBP) converts every price into your chosen currency using daily
+exchange rates from Yahoo, so foreign assets include currency moves; London prices quoted in pence
+are converted to pounds. Each saved portfolio stays in the currency it was saved in.
+Any Yahoo ticker works, including other exchanges by suffix (`.L` London, `.DE` Frankfurt, `.PA` Paris,
+`.T` Tokyo, `.HK` Hong Kong, `.TO` Toronto, `.AX` Sydney); presets include UK-listed UCITS ETFs and
+country ETFs.
+
 Settings in the sidebar (data, strategy, risk, execution) apply to every page. Their
 defaults come from `config.py`, the pre-committed rulebook.
 

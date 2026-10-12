@@ -24,7 +24,7 @@ def page(s):
     method = c4.selectbox("Method", ["Block bootstrap", "Normal"])
     c5, c6, c7 = st.columns(3)
     block = c5.number_input("Block length (days)", 1, 63, 5, disabled=method != "Block bootstrap")
-    capital = c6.number_input("Starting capital", 1_000.0, 1e9, 100_000.0, 1_000.0)
+    capital = c6.number_input(f"Starting capital ({s.base})", 1_000.0, 1e9, 100_000.0, 1_000.0)
     hist = c7.selectbox("History used", ["All", "Last 10 years", "Last 5 years", "Last 2 years"])
 
     if source.endswith("(backtest)"):

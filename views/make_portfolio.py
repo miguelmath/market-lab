@@ -7,7 +7,7 @@ import config
 from portfolio.optimise import METHOD_HELP, METHODS
 from portfolio.valuation import make_holdings
 from reports import plots
-from ui.common import (CUR, all_known_tickers, analyse_button, current_user, get_store, money,
+from ui.common import (all_known_tickers, cur_symbol, ticker_currencies, analyse_button, current_user, get_store, money,
                        page_header, section, settings)
 from ui.portfolio_tools import (fixed_returns, optimal_returns, run_optimiser, stats, style_trades,
                                 trades_table)
@@ -32,13 +32,23 @@ if b["id"]:
         st.session_state.pop("opt", None)
         st.rerun()
 
+if b["id"] and b.get("currency", s.base) != s.base:
+    st.warning(f"**{b['name']}** is kept in {b['currency']}, but the app is showing {s.base}. "
+               f"Switch to {b['currency']} to edit it, so its amounts and returns stay consistent.",
+               icon=":material/currency_exchange:")
+    if st.button(f"Switch currency to {b['currency']}", type="primary"):
+        st.session_state["base_ccy_next"] = b["currency"]
+        st.rerun()
+    st.stop()
+
 # ---------------------------------------------------------------- 1. assets
 with st.container(border=True):
     section("1 · Choose assets",
-            "Pick from the list or type any Yahoo Finance ticker and press Enter (e.g. AAPL, VWRL.L).")
+            "Pick from the list or type any Yahoo Finance ticker and press Enter: US tickers as they are "
+            "(AAPL), other exchanges with their suffix (VWRL.L London, SAP.DE Frankfurt, 7203.T Tokyo).")
     options = list(dict.fromkeys(all_known_tickers() + b["tickers"]))
     tickers = st.multiselect("Assets", options, default=b["tickers"], accept_new_options=True,
-                             format_func=lambda t: f"{t} · {config.UNIVERSE[t]}" if t in config.UNIVERSE else t,
+                             format_func=lambda t: f"{t} · {config.TICKER_NAMES[t]}" if t in config.TICKER_NAMES else t,
                              key="pf_tickers", label_visibility="collapsed")
     tickers = [t.strip().upper() for t in tickers if t.strip()]
     b["tickers"] = list(dict.fromkeys(tickers))
@@ -56,20 +66,27 @@ assets = [t for t in b["tickers"] if t in prices.columns]
 if not assets:
     st.stop()
 latest = prices.ffill().iloc[-1]
+CUR = cur_symbol()
+trades_in = ticker_currencies(tuple(assets)) if s.source == "Yahoo Finance" else {t: s.base for t in assets}
 
 # --------------------------------------------------------------- 2. amounts
 with st.container(border=True):
     section("2 · How much in each",
-            f"Enter the amount in {CUR} for each asset. A negative amount means a short position.")
+            f"Enter the amount in {s.base} for each asset. Prices of foreign assets are converted into {s.base}. "
+            "A negative amount means a short position.")
     editor_df = pd.DataFrame({"Amount": [float(b["amounts"].get(t, 0.0)) for t in assets],
-                              "Price": [latest[t] for t in assets]}, index=pd.Index(assets, name="Asset"))
+                              "Price": [latest[t] for t in assets],
+                              "Trades in": [trades_in.get(t, "") for t in assets]},
+                             index=pd.Index(assets, name="Asset"))
     c1, c2 = st.columns([3, 2])
     with c1:
         edited = st.data_editor(
             editor_df, key=f"pf_amounts_{'_'.join(assets)}_{st.session_state.get('pf_version', 0)}",
-            width="stretch", disabled=["Price"],
+            width="stretch", disabled=["Price", "Trades in"],
             column_config={"Amount": st.column_config.NumberColumn(f"Amount ({CUR})", step=100.0, format="%.0f"),
-                           "Price": st.column_config.NumberColumn("Latest price", format="%.2f")})
+                           "Price": st.column_config.NumberColumn(f"Latest price ({CUR})", format="%.2f"),
+                           "Trades in": st.column_config.TextColumn("Trades in", help="The asset's own currency. "
+                                                                    "GBp = pence.")})
         cash = st.number_input(f"Cash ({CUR})", value=float(b["cash"]), step=100.0, key="pf_cash")
     amounts = {t: float(edited.loc[t, "Amount"] or 0.0) for t in assets}
     b["amounts"].update(amounts)
@@ -200,7 +217,8 @@ with st.container(border=True):
             if st.form_submit_button(label, type="primary", icon=":material/save:"):
                 holdings = make_holdings(amounts, latest)
                 try:
-                    pid = store.save_portfolio(user["id"], name, holdings, cash, {"method": method}, note,
+                    pid = store.save_portfolio(user["id"], name, holdings, cash,
+                                               {"method": method, "currency": s.base}, note,
                                                shared, portfolio_id=b["id"])
                     b.update(id=pid, name=name, note=note, shared=shared)
                     st.success(f"Saved **{name}**.", icon=":material/check_circle:")
