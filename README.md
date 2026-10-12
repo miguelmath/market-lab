@@ -12,7 +12,7 @@ the `main` branch of this repository updates the website automatically within a 
 |---|---|---|
 | | Home | Overview and shortcuts |
 | Portfolios | Make my portfolio | Choose assets and amounts, analyse the mix, find the optimal weights (4 methods), save |
-| | Saved portfolios | Live value and return of each saved portfolio, today's suggested adjustments, edit/delete |
+| | Saved portfolios | Live value and return of each saved portfolio, today's suggested adjustments, a full **report** (view or download), edit/delete |
 | | Groups | Create a group, share the 6-character join code, see members' portfolios and a leaderboard |
 | Research | Market explorer | Trailing returns, trend, volatility, correlations, fundamentals |
 | | Backtest | The strategy over history with costs, statistics, attribution, rulebook |

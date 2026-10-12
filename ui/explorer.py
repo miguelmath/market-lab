@@ -1,6 +1,5 @@
 """ui/explorer.py - research any instrument: prices, trends, risk, correlations, profile."""
 
-import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -9,37 +8,13 @@ from analytics.returns import get_returns, normalise
 from analytics.risk import drawdown, ewma_vol
 from data import fetch
 from reports import plots
+from analytics.snapshot import snapshot_table
 from ui.common import subject_note
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def _info(ticker):
     return fetch.get_info(ticker)
-
-
-def snapshot_table(prices):
-    """One row per asset: trailing returns, risk, and current trend."""
-    rets = get_returns(prices)
-    last = prices.ffill().iloc[-1]
-    rows = {}
-    for t in prices.columns:
-        p = prices[t].dropna()
-        r = rets[t].dropna()
-
-        def trail(n):
-            return p.iloc[-1] / p.iloc[-n - 1] - 1 if len(p) > n else np.nan
-
-        sma200 = p.rolling(200).mean().iloc[-1] if len(p) >= 200 else np.nan
-        rows[t] = {
-            "Last": last[t],
-            "1M": trail(21), "3M": trail(63), "6M": trail(126), "12M": trail(252),
-            "Vol (EWMA)": ewma_vol(r).iloc[-1] if len(r) > 60 else np.nan,
-            "Sharpe (full)": metrics.sharpe(r),
-            "Max DD": drawdown(p).min(),
-            "Below peak": p.iloc[-1] / p.max() - 1,
-            "Trend": "▲ Up" if p.iloc[-1] > sma200 else ("▼ Down" if sma200 == sma200 else "–"),
-        }
-    return pd.DataFrame(rows).T
 
 
 def page(s):

@@ -93,6 +93,12 @@ def test_make_optimise_save_and_track():
     at.run()
     ok(at)
 
+    # full report: build, view and download
+    next(b for b in at.button if b.label == "Build report").click()
+    at.run()
+    ok(at)
+    assert at.get("download_button"), "report download button missing"
+
 
 def test_groups_create_join_leaderboard():
     owner, friend = _user("owner1"), _user("friend1")

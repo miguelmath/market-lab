@@ -1,16 +1,27 @@
 """Saved portfolios: live value, performance and the app's suggested adjustments."""
 
+import re
+
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from portfolio.optimise import METHOD_HELP, METHODS
 from portfolio.valuation import make_holdings, value_holdings
 from reports import plots
-from ui.common import analyse_button, get_store, money, page_header, require_user, settings
+from reports.portfolio_report import build_report, render_html
+from ui.common import (analyse_button, get_store, money, page_header, params_from_dict, params_to_dict,
+                       require_user, settings)
 from ui.portfolio_tools import run_optimiser, style_trades, trades_table
 
 s = settings()
 store = get_store()
+
+
+@st.cache_data(show_spinner="Building the report…", max_entries=16)
+def make_report(portfolio, prices, bench, bench_name, params_dict, source, owner):
+    rep = build_report(portfolio, prices, bench, bench_name, params_from_dict(params_dict), source, owner)
+    return render_html(rep, embed_plotly=True)
 
 page_header("Saved portfolios",
             "Your portfolios valued at the latest prices, with the adjustments the app suggests today.")
@@ -64,7 +75,7 @@ with st.container(border=True):
         analyse_button(f"saved:{pid}", key=f"analyse_saved_{pid}")
     c2.metric("Return since start", f"{ret:+.1%}", money(p["_value"] - p["start_value"], signed=True))
 
-    tab_hold, tab_adj, tab_manage = st.tabs(["Holdings", "Suggested adjustments", "Manage"])
+    tab_hold, tab_adj, tab_report, tab_manage = st.tabs(["Holdings", "Suggested adjustments", "Report", "Manage"])
 
     with tab_hold:
         table = p["_table"]
@@ -114,6 +125,28 @@ with st.container(border=True):
                                      p["shared"], portfolio_id=pid)
                 st.success("Portfolio updated to today's optimal weights.", icon=":material/check_circle:")
                 st.rerun()
+
+    with tab_report:
+        st.caption("Every metric the app calculates for this portfolio on one scrollable page: holdings, risk, "
+                   "signals, optimal weights, historical performance, robustness and Monte Carlo, each with a "
+                   "plain-English explanation. The download opens in any browser and can be printed to PDF.")
+        key = f"report_{pid}"
+        if st.button("Build report", type="primary", icon=":material/description:", key=f"build_{pid}"):
+            st.session_state[key] = True
+        if st.session_state.get(key):
+            rep_assets = [h["ticker"] for h in p["holdings"]]
+            rep_px = s.prices_for(rep_assets + ([s.benchmark] if s.benchmark else []))
+            bench = rep_px[s.benchmark] if s.benchmark in rep_px.columns else None
+            portfolio = {k: v for k, v in p.items() if not k.startswith("_")}
+            report_html = make_report(portfolio, rep_px[[t for t in rep_assets if t in rep_px.columns]], bench,
+                                      s.benchmark, params_to_dict(s.params), s.source, user["username"])
+            fname = re.sub(r"[^A-Za-z0-9_-]+", "_", p["name"]).strip("_") or "portfolio"
+            c1, c2 = st.columns([1, 3], vertical_alignment="center")
+            c1.download_button("Download report", report_html.encode("utf-8"),
+                               f"{fname}_report_{pd.Timestamp.today():%Y-%m-%d}.html", "text/html",
+                               icon=":material/download:", key=f"dl_{pid}", type="primary")
+            c2.caption("Opens in your browser. To make a PDF, open it and use File → Print → Save as PDF.")
+            components.html(report_html, height=1100, scrolling=True)
 
     with tab_manage:
         with st.form(f"edit_{pid}"):

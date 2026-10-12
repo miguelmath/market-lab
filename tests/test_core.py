@@ -96,3 +96,22 @@ def test_orders():
     o = shares_to_trade(w, px, 10_000, pd.Series({"A": 20, "B": 0}))
     assert o.loc["A", "Order (shares)"] == 30
     assert o.loc["B", "Order (shares)"] == -50
+
+
+def test_portfolio_report_contains_every_section():
+    import datetime as dt
+    from reports.portfolio_report import METRIC_HELP, build_report, render_html
+    px = synthetic_prices(["SPY", "TLT", "GLD"], "2012-01-01", "2020-01-01")
+    last = px.iloc[-1]
+    holdings = [{"ticker": t, "amount": a, "shares": a / last[t], "price": last[t]}
+                for t, a in {"SPY": 5000, "TLT": 3000, "GLD": -1000}.items()]
+    p = {"name": "Mix", "note": "", "holdings": holdings, "cash": 3000, "start_value": 10000,
+         "created_at": dt.datetime(2020, 1, 1), "updated_at": dt.datetime(2020, 1, 1)}
+    rep = build_report(p, px, px["SPY"], "SPY", BacktestParams(), "Synthetic")
+    assert abs(rep["value"] - 10000) < 1e-6          # valued at the prices it was saved at
+    page = render_html(rep, embed_plotly=False)
+    for section in ["Summary", "Holdings", "Risk today", "Signals", "Optimal weights", "Historical performance",
+                    "Robustness", "Monte Carlo", "Glossary"]:
+        assert section in page
+    for metric in ["Sharpe", "Max drawdown", "VaR 95%"]:
+        assert METRIC_HELP[metric][:30] in page
