@@ -5,6 +5,7 @@ import streamlit as st
 
 from portfolio.valuation import value_holdings
 from reports import plots
+from ui import compare
 from ui.common import get_store, money, page_header, require_user, settings
 
 s = settings()
@@ -73,8 +74,11 @@ with st.container(border=True):
             p["_ccy"] = p["settings"].get("currency", "USD")
             by_ccy.setdefault(p["_ccy"], set()).update(h["ticker"] for h in p["holdings"])
         px_by = {c: (s.prices_for(sorted(t), base=c) if t else pd.DataFrame()) for c, t in by_ccy.items()}
-        rows = []
+        rows, seen = [], {}
         for p in ports:
+            lab = f"{p['username']} · {p['name']}"
+            seen[lab] = seen.get(lab, 0) + 1
+            p["_label"] = lab if seen[lab] == 1 else f"{lab} ({seen[lab]})"
             px_c = px_by[p["_ccy"]]
             latest = px_c.ffill().iloc[-1] if len(px_c) else pd.Series(dtype=float)
             table, value = value_holdings(p["holdings"], p["cash"], latest)
@@ -89,29 +93,44 @@ with st.container(border=True):
         board.index = board.index + 1
         board.index.name = "Rank"
 
-        st.markdown("#### Leaderboard")
-        st.caption("Ranked by return since each portfolio was started, at the latest prices. Each portfolio is "
-                   "valued in its own currency, so returns compare fairly across members.")
-        c1, c2 = st.columns([3, 2])
-        c1.dataframe(board.style.format({"Return": "{:+.1%}"}), width="stretch")
-        c2.plotly_chart(plots.return_bars([f"{r.Member} · {r.Portfolio}" for r in board.itertuples()],
-                                          list(board["Return"])), width="stretch")
+        tab_board, tab_cmp, tab_peek = st.tabs(["Leaderboard", "Compare portfolios", "Look inside a portfolio"])
 
-        st.markdown("#### Look inside a portfolio")
-        opts = {i: f"{p['username']} · {p['name']}" for i, p in enumerate(ports)}
-        i = st.selectbox("Portfolio", list(opts), format_func=opts.get, key=f"peek_{gid}")
-        p = ports[i]
-        c1, c2 = st.columns([3, 2])
-        if len(p["_table"]):
-            c1.dataframe(p["_table"][["Value now", "Weight", "Return"]].style.format(
-                {"Value now": lambda v: money(v, ccy=p["_ccy"]), "Weight": "{:.1%}", "Return": "{:+.1%}"}),
-                width="stretch")
-            alloc = p["_table"]["Value now"].copy()
-            if p["cash"] > 0:
-                alloc["Cash"] = p["cash"]
-            c2.plotly_chart(plots.donut(alloc), width="stretch")
-        if p["note"]:
-            st.caption(f"Note: {p['note']}")
+        with tab_board:
+            st.markdown("#### Leaderboard")
+            st.caption("Ranked by return since each portfolio was started, at the latest prices. Each portfolio is "
+                       "valued in its own currency, so returns compare fairly across members.")
+            c1, c2 = st.columns([3, 2])
+            c1.dataframe(board.style.format({"Return": "{:+.1%}"}), width="stretch")
+            c2.plotly_chart(plots.return_bars([f"{r.Member} · {r.Portfolio}" for r in board.itertuples()],
+                                              list(board["Return"])), width="stretch")
+
+        with tab_cmp:
+            st.markdown("#### Compare portfolios")
+            st.caption("Pick two or more portfolios to see which does better on every metric: live return, "
+                       "risk-adjusted return, drawdowns, recent momentum, diversification and how well each "
+                       "lines up with the app's signals. The best value on each row is highlighted.")
+            bench_by = {}
+            if s.benchmark:
+                for c in by_ccy:
+                    b = s.prices_for([s.benchmark], base=c)
+                    bench_by[c] = b[s.benchmark] if s.benchmark in b.columns else None
+            compare.render(s, ports, px_by, bench_by, key=gid)
+
+        with tab_peek:
+            opts = {i: p["_label"] for i, p in enumerate(ports)}
+            i = st.selectbox("Portfolio", list(opts), format_func=opts.get, key=f"peek_{gid}")
+            p = ports[i]
+            c1, c2 = st.columns([3, 2])
+            if len(p["_table"]):
+                c1.dataframe(p["_table"][["Value now", "Weight", "Return"]].style.format(
+                    {"Value now": lambda v: money(v, ccy=p["_ccy"]), "Weight": "{:.1%}", "Return": "{:+.1%}"}),
+                    width="stretch")
+                alloc = p["_table"]["Value now"].copy()
+                if p["cash"] > 0:
+                    alloc["Cash"] = p["cash"]
+                c2.plotly_chart(plots.donut(alloc), width="stretch")
+            if p["note"]:
+                st.caption(f"Note: {p['note']}")
 
 with st.expander("Leave this group"):
     st.caption("You can rejoin later with the code. A group is deleted when its last member leaves.")

@@ -179,3 +179,19 @@ def return_bars(labels, returns, title=None):
     fig.update_xaxes(tickformat=".0%")
     fig.update_yaxes(autorange="reversed")
     return _layout(fig, title, height=max(240, 34 * len(labels) + 80))
+
+
+def metric_bars(labels, values, kind="ratio", best=None, title=None):
+    """One metric across several portfolios; the best one is highlighted."""
+    fmt = {"pct": "{:+.1%}", "int": "{:,.0f}"}.get(kind, "{:.2f}")
+    best = best or []
+    colors = [POS if l in best else STRAT for l in labels]
+    text = ["–" if v != v else fmt.format(v) for v in values]
+    fig = go.Figure(go.Bar(x=values, y=labels, orientation="h", marker_color=colors, text=text,
+                           textposition="outside", cliponaxis=False))
+    if kind == "pct":
+        fig.update_xaxes(tickformat=".0%")
+    fig.update_yaxes(autorange="reversed", automargin=True)
+    fig = _layout(fig, title, height=max(240, 44 * len(labels) + 90))
+    fig.update_layout(hovermode=False, margin=dict(l=10, r=60, t=56 if title else 16, b=30))
+    return fig

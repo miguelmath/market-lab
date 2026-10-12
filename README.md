@@ -13,7 +13,7 @@ the `main` branch of this repository updates the website automatically within a 
 | | Home | Overview and shortcuts |
 | Portfolios | Make my portfolio | Choose assets and amounts, analyse the mix, find the optimal weights (4 methods), save |
 | | Saved portfolios | Live value and return of each saved portfolio, today's suggested adjustments, a full **report** (view or download), edit/delete |
-| | Groups | Create a group, share the 6-character join code, see members' portfolios and a leaderboard |
+| | Groups | Create a group, share the 6-character join code, see members' portfolios, a leaderboard and **Compare portfolios** (2–6 side by side on 27 metrics, best one highlighted, with charts) |
 | Research | Market explorer | Trailing returns, trend, volatility, correlations, fundamentals |
 | | Backtest | The strategy over history with costs, statistics, attribution, rulebook |
 | | Robustness | In/out-of-sample split, rolling Sharpe, parameter grid |
@@ -93,6 +93,7 @@ app.py                  navigation, styling, sidebar  (start here)
 views/                  one file per page
 ui/common.py            sidebar settings, data loading, sign-in helpers, layout helpers
 ui/portfolio_tools.py   optimiser/backtest helpers shared by the portfolio pages
+ui/compare.py           side-by-side portfolio comparison (Groups page)
 ui/*_page.py            the research and trading pages
 store/db.py             accounts, portfolios, groups, journal (Postgres or SQLite)
 portfolio/optimise.py   the four optimisation methods

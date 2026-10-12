@@ -121,6 +121,40 @@ def test_groups_create_join_leaderboard():
     assert any("Leaderboard" in m.value for m in at2.markdown)
 
 
+def test_groups_compare_portfolios():
+    a, b = _user("cmp_a"), _user("cmp_b")
+    from store.db import Store
+    store = Store(os.environ["MARKET_LAB_DB_URL"])
+    g = store.create_group("Compare team", a["id"])
+    store.join_group(g["code"], b["id"])
+    store.save_portfolio(a["id"], "Equity heavy", [
+        {"ticker": "SPY", "amount": 6000, "shares": 60, "price": 100},
+        {"ticker": "EFA", "amount": 3000, "shares": 30, "price": 100}], 1000)
+    store.save_portfolio(b["id"], "Defensive", [
+        {"ticker": "IEF", "amount": 5000, "shares": 50, "price": 100},
+        {"ticker": "GLD", "amount": 3000, "shares": 30, "price": 100},
+        {"ticker": "TLT", "amount": -1000, "shares": -10, "price": 100}], 3000, {"currency": "GBP"})
+    store.save_portfolio(b["id"], "Mixed", [
+        {"ticker": "SPY", "amount": 4000, "shares": 40, "price": 100},
+        {"ticker": "GLD", "amount": 4000, "shares": 40, "price": 100}], 2000)
+    at = open_app("views/groups.py", a)
+    ok(at)
+    assert any("Compare portfolios" in m.value for m in at.markdown)
+    assert any("wins" in str(m.value) for m in at.metric), "scorecard missing"
+    assert any("Scorecard" in m.value for m in at.markdown)
+    # every history length and metric choice renders
+    for period in ["1 year", "Longest shared history"]:
+        at.selectbox(key=f"cmp_period_{g['id']}").set_value(period)
+        at.run()
+        ok(at)
+    at.selectbox(key=f"cmp_metric_{g['id']}").set_value("Max drawdown")
+    at.run()
+    ok(at)
+    at.multiselect(key=f"cmp_pick_{g['id']}").set_value(["cmp_a · Equity heavy"])
+    at.run()
+    ok(at)
+
+
 RESEARCH = ["views/explorer.py", "views/backtest.py", "views/robustness.py", "views/montecarlo.py", "views/live.py"]
 
 
