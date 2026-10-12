@@ -53,3 +53,18 @@ def sma_trend(prices, fast=50, slow=200):
 def always_long(prices):
     """Constant +1 for every available asset (used for buy-and-hold style benchmarks)."""
     return pd.DataFrame(1.0, index=prices.index, columns=prices.columns).where(prices.notna())
+
+
+def combined(prices, lookbacks=(21, 63, 252), skip=0):
+    """
+    All our signals in one: the average of time-series momentum, the
+    moving-average trend and (with 3+ assets) cross-sectional momentum.
+
+    Averaging signals that capture trends in slightly different ways is
+    steadier than relying on any single one.
+    """
+    parts = [tsmom(prices, lookbacks, skip), sma_trend(prices)]
+    if prices.shape[1] >= 3:
+        parts.append(xsmom(prices))
+    stacked = sum(p.fillna(0) for p in parts) / len(parts)
+    return stacked.where(parts[0].notna())

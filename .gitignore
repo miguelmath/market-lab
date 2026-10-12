@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 data/cache/
 .pytest_cache/
+app_data.db
+journal.csv
+.streamlit/secrets.toml

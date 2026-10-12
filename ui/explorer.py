@@ -43,6 +43,8 @@ def snapshot_table(prices):
 
 def page(s):
     st.title("Market explorer")
+    st.caption("Recent performance, trend and risk for every instrument in your research universe "
+               "(Settings → Data).")
     prices = s.prices.copy()
     if s.bench is not None and s.benchmark not in prices:
         prices[s.benchmark] = s.bench

@@ -48,6 +48,9 @@ def target_weights_array(signal, vol, cov, p):
     if not p.allow_short:
         s = np.clip(s, 0, None)        # long/flat: negative signal -> cash
 
+    if p.method == "fixed":              # signal already holds the weights
+        return np.nan_to_num(np.asarray(signal, dtype=float))
+
     if p.method == "equal":
         n = np.isfinite(np.asarray(signal, dtype=float)).sum()
         return apply_caps(s / n if n else s * 0, p)

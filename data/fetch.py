@@ -5,6 +5,8 @@ Nothing else in the project imports yfinance. If you switch data source
 later, this is the only file that changes.
 """
 
+import zlib
+
 import numpy as np
 import pandas as pd
 
@@ -84,26 +86,25 @@ def synthetic_prices(tickers, start="2006-01-01", end=None, seed=42):
     without internet. Never use these results for real decisions.
     """
     tickers = list(dict.fromkeys(tickers))
-    rng = np.random.default_rng(seed)
     dates = pd.bdate_range(start, end or pd.Timestamp.today().normalize())
-    n, k = len(dates), len(tickers)
-
-    vols = rng.uniform(0.06, 0.35, k) / np.sqrt(252)
-    # slowly changing drift creates trends for momentum to find
-    drift = np.zeros((n, k))
-    level = rng.normal(0, 0.15, k)
-    for i in range(n):
-        if i % 63 == 0:
-            level = 0.7 * level + rng.normal(0, 0.15, k)
-        drift[i] = level / 252
-    # correlated shocks via a common factor
-    common = rng.normal(0, 1, (n, 1))
-    idio = rng.normal(0, 1, (n, k))
-    loadings = rng.uniform(-0.3, 0.8, k)
-    shocks = (loadings * common + np.sqrt(1 - loadings**2) * idio) * vols
-    regime = 1 + 0.8 * (np.sin(np.arange(n) / 400) > 0.6)  # periodic stress
-    rets = drift + shocks * regime[:, None]
-    prices = 100 * np.exp(np.cumsum(rets, axis=0))
+    n = len(dates)
+    common = np.random.default_rng(seed).normal(0, 1, n)          # shared market factor
+    regime = 1 + 0.8 * (np.sin(np.arange(n) / 400) > 0.6)          # periodic stress
+    cols = []
+    for t in tickers:
+        # each ticker gets its own random stream, so its prices don't depend
+        # on which other tickers were requested alongside it
+        rng = np.random.default_rng(seed + zlib.crc32(t.encode()))
+        vol = rng.uniform(0.06, 0.35) / np.sqrt(252)
+        loading = rng.uniform(-0.3, 0.8)
+        level, drift = rng.normal(0, 0.15), np.empty(n)
+        for i in range(n):                    # slowly changing drift = trends for momentum to find
+            if i % 63 == 0:
+                level = 0.7 * level + rng.normal(0, 0.15)
+            drift[i] = level / 252
+        shocks = (loading * common + np.sqrt(1 - loading ** 2) * rng.normal(0, 1, n)) * vol
+        cols.append(100 * np.exp(np.cumsum(drift + shocks * regime)))
+    prices = np.column_stack(cols) if cols else np.empty((n, 0))
     return pd.DataFrame(prices, index=dates, columns=list(tickers))
 
 

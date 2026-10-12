@@ -1,6 +1,12 @@
 [theme]
 base = "light"
-primaryColor = "#2563eb"
+primaryColor = "#1d4ed8"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f9"
+textColor = "#111827"
+borderColor = "#e3e7ee"
+baseRadius = "medium"
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
 
 [browser]
 gatherUsageStats = false

@@ -4,7 +4,6 @@ the exact orders to place, and a decision journal.
 """
 
 from datetime import date
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -15,15 +14,11 @@ from backtest.engine import current_targets
 from portfolio.sizing import shares_to_trade
 from reports import plots
 from strategies.registry import STRATEGIES
+from ui.common import current_user, get_store
 
-JOURNAL = Path(__file__).resolve().parent.parent / "journal.csv"
-JOURNAL_COLS = ["Date", "Type", "Decision", "Reasoning", "Expectation", "Outcome / review"]
-
-
-def load_journal():
-    if JOURNAL.exists():
-        return pd.read_csv(JOURNAL, dtype=str).fillna("")
-    return pd.DataFrame(columns=JOURNAL_COLS)
+# database field -> column title shown in the app
+JOURNAL_COLS = {"entry_date": "Date", "kind": "Type", "decision": "Decision", "reasoning": "Reasoning",
+                "expectation": "Expectation", "review": "Outcome / review"}
 
 
 def page(s):
@@ -37,7 +32,7 @@ def page(s):
 
     prices = s.prices.ffill()
     table = pd.DataFrame({"Signal": sig, "Volatility": vol, "Target weight": w})
-    if signal_fn.__name__ == "tsmom":
+    if signal_fn.__name__ in ("tsmom", "combined"):
         for lb in s.params.signal_kwargs.get("lookbacks", ()):
             table[f"{lb}d return"] = prices.iloc[-1] / prices.iloc[-1 - lb] - 1
     table["Risk share"] = risk_contributions(w, cov)
@@ -73,20 +68,13 @@ def page(s):
                        f"orders_{last_date:%Y-%m-%d}.csv", "text/csv")
 
     st.subheader("Decision journal")
-    st.caption("Log every rebalance and override: what you did, why, and what you expect.")
-    st.warning("On the web version, the journal can reset when the app restarts after a few days "
-               "unused. **Click 'Download journal' after every entry** to keep your own copy, and use "
-               "'Restore journal' to load it back.", icon="💾")
-    with st.expander("Restore journal from a downloaded CSV"):
-        up = st.file_uploader("journal.csv", type="csv", key="journal_upload")
-        if up is not None and st.button("Replace current journal with this file"):
-            restored = pd.read_csv(up, dtype=str).fillna("")
-            missing_cols = [c for c in JOURNAL_COLS if c not in restored.columns]
-            if missing_cols:
-                st.error(f"That file is missing columns: {', '.join(missing_cols)}")
-            else:
-                restored[JOURNAL_COLS].to_csv(JOURNAL, index=False)
-                st.success(f"Restored {len(restored)} entries.")
+    st.caption("Log every rebalance and override: what you did, why, and what you expect. "
+               "Saved to your account, so it's kept between sessions.")
+    user = current_user()
+    if not user:
+        st.page_link("views/account.py", label="Sign in to keep a decision journal", icon=":material/login:")
+        return
+    store = get_store()
     with st.form("journal_form", clear_on_submit=True):
         c1, c2 = st.columns([1, 1])
         d = c1.date_input("Date", date.today())
@@ -94,15 +82,18 @@ def page(s):
         decision = st.text_input("Decision", "Rebalanced to model weights")
         reasoning = st.text_area("Reasoning", height=80)
         expectation = st.text_input("Expectation (what would prove this wrong?)")
-        if st.form_submit_button("Add entry"):
-            j = load_journal()
-            row = pd.DataFrame([[str(d), kind, decision, reasoning, expectation, ""]], columns=JOURNAL_COLS)
-            pd.concat([j, row], ignore_index=True).to_csv(JOURNAL, index=False)
+        if st.form_submit_button("Add entry", type="primary"):
+            store.add_journal(user["id"], entry_date=str(d), kind=kind, decision=decision,
+                              reasoning=reasoning, expectation=expectation)
             st.success("Saved.")
-    j = load_journal()
-    if len(j):
-        edited = st.data_editor(j.iloc[::-1], width="stretch", hide_index=True, key="journal_editor")
-        if st.button("Save journal edits"):
-            edited.iloc[::-1].to_csv(JOURNAL, index=False)
+    entries = store.list_journal(user["id"])
+    if entries:
+        j = pd.DataFrame(entries)[list(JOURNAL_COLS)].rename(columns=JOURNAL_COLS)
+        edited = st.data_editor(j, width="stretch", hide_index=True, num_rows="dynamic", key="journal_editor")
+        c1, c2 = st.columns([1, 1])
+        if c1.button("Save journal edits"):
+            back = edited.rename(columns={v: k for k, v in JOURNAL_COLS.items()}).fillna("")
+            store.replace_journal(user["id"], back.to_dict("records"))
             st.success("Journal updated.")
-        st.download_button("Download journal (CSV)", j.to_csv(index=False).encode(), "journal.csv", "text/csv")
+            st.rerun()
+        c2.download_button("Download journal (CSV)", j.to_csv(index=False).encode(), "journal.csv", "text/csv")

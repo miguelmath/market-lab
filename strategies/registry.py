@@ -15,6 +15,12 @@ STRATEGIES = {
                        "averaged over several lookbacks and sized so each asset carries similar risk. "
                        "This is the competition strategy.",
     },
+    "Combined signals (momentum + trend)": {
+        "signal": momentum.combined,
+        "sizing": "vol_target",
+        "description": "Average of time-series momentum, cross-sectional momentum and the 50/200-day trend, "
+                       "sized so each asset carries similar risk and the portfolio hits the target volatility.",
+    },
     "Cross-sectional momentum (vol-targeted)": {
         "signal": momentum.xsmom,
         "sizing": "vol_target",

@@ -1,17 +1,115 @@
-"""Headless test: every page of the app renders without errors on demo data."""
+"""
+Headless tests: every page renders, and the account / portfolio / group
+flows work end to end. Uses synthetic prices and a throwaway database.
+"""
+
+import os
+import tempfile
+from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
-PAGES = ["📊 Market explorer", "🧪 Backtest", "🛡️ Robustness", "🎲 Monte Carlo", "🎯 Live signals"]
+APP = str(Path(__file__).resolve().parent.parent / "app.py")
+DB = Path(tempfile.mkdtemp()) / "test.db"
+os.environ["MARKET_LAB_DB_URL"] = f"sqlite:///{DB}"
+
+PAGES = ["views/home.py", "views/make_portfolio.py", "views/saved_portfolios.py", "views/groups.py",
+         "views/explorer.py", "views/backtest.py", "views/robustness.py", "views/montecarlo.py",
+         "views/live.py", "views/account.py"]
+
+
+def open_app(page=None, user=None):
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    at.selectbox(key="src").set_value("Synthetic demo (offline)")
+    if user:
+        at.session_state["user"] = user
+    at.run()
+    if page:
+        at.switch_page(page)
+        at.run()
+    return at
+
+
+def ok(at):
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_page_renders(page):
-    at = AppTest.from_file("../app.py", default_timeout=120)
+def test_page_renders_signed_out(page):
+    ok(open_app(page))
+
+
+def _user(name):
+    from store.db import Store
+    store = Store(os.environ["MARKET_LAB_DB_URL"])
+    try:
+        return store.create_user(name, "password1")
+    except ValueError:
+        return store.authenticate(name, "password1")
+
+
+def test_signup_through_form():
+    at = open_app("views/account.py")
+    at.text_input(key="su_user").set_value("newperson")
+    at.text_input(key="su_p1").set_value("abcdef1")
+    at.text_input(key="su_p2").set_value("abcdef1")
+    at.button[1].click()          # second form's submit button
     at.run()
-    at.sidebar.radio[0].set_value(page)
-    at.sidebar.selectbox[0].set_value("Synthetic demo (offline)")
+    ok(at)
+    assert at.session_state["user"]["username"] == "newperson"
+
+
+def test_make_optimise_save_and_track():
+    user = _user("builder")
+    at = open_app("views/make_portfolio.py", user)
+    ok(at)
+    # optimise with every method
+    for method in ["risk_parity", "min_var", "max_sharpe", "signals"]:
+        at.radio(key="pf_method").set_value(method)
+        at.run()
+        next(b for b in at.button if b.label == "Find the optimal portfolio").click()
+        at.run()
+        ok(at)
+    next(b for b in at.button if b.label == "Use these amounts").click()
     at.run()
-    assert not at.exception, at.exception
-    assert not at.error, [e.value for e in at.error]
+    ok(at)
+    next(b for b in at.button if "Save portfolio" in b.label).click()
+    at.run()
+    ok(at)
+
+    from store.db import Store
+    saved = Store(os.environ["MARKET_LAB_DB_URL"]).list_portfolios(user["id"])
+    assert len(saved) == 1 and saved[0]["holdings"]
+
+    at.switch_page("views/saved_portfolios.py")
+    at.run()
+    ok(at)
+    assert any("Portfolios" == m.label for m in at.metric)
+    apply_btn = next(b for b in at.button if b.label == "Apply these adjustments")
+    apply_btn.click()
+    at.run()
+    ok(at)
+
+
+def test_groups_create_join_leaderboard():
+    owner, friend = _user("owner1"), _user("friend1")
+    at = open_app("views/groups.py", owner)
+    at.text_input[0].set_value("Test team")
+    next(b for b in at.button if b.label == "Create group").click()
+    at.run()
+    ok(at)
+    from store.db import Store
+    store = Store(os.environ["MARKET_LAB_DB_URL"])
+    code = store.list_groups(owner["id"])[0]["code"]
+    store.save_portfolio(owner["id"], "Owner pf", [{"ticker": "SPY", "amount": 1000, "shares": 10, "price": 100}], 0)
+    store.save_portfolio(friend["id"], "Friend pf", [{"ticker": "GLD", "amount": 500, "shares": 5, "price": 100}], 500)
+
+    at2 = open_app("views/groups.py", friend)
+    at2.text_input[1].set_value(code)
+    next(b for b in at2.button if b.label == "Join group").click()
+    at2.run()
+    ok(at2)
+    assert any("Leaderboard" in m.value for m in at2.markdown)

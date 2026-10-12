@@ -137,3 +137,33 @@ def fan_chart(paths, title="Simulated paths", n_show=60):
     fig.add_scatter(x=t, y=q[2], line=dict(color=STRAT, width=2.5), name="Median")
     fig.update_xaxes(title="Trading days ahead")
     return _layout(fig, title)
+
+
+def donut(values, title=None, hole=0.6):
+    """Allocation donut. values: Series label -> positive amount."""
+    v = values[values.abs() > 1e-9].abs()
+    fig = go.Figure(go.Pie(labels=v.index, values=v.values, hole=hole, sort=False,
+                           marker=dict(colors=SEQ[: len(v)], line=dict(color="white", width=2)),
+                           textinfo="label+percent", textposition="outside"))
+    fig.update_layout(showlegend=False)
+    return _layout(fig, title, height=320)
+
+
+def compare_weights(current, optimal, title="Current vs optimal weights"):
+    idx = list(dict.fromkeys(list(current.index) + list(optimal.index)))
+    c = current.reindex(idx).fillna(0)
+    o = optimal.reindex(idx).fillna(0)
+    fig = go.Figure()
+    fig.add_bar(x=idx, y=c.values, name="Current", marker_color=BENCH)
+    fig.add_bar(x=idx, y=o.values, name="Optimal", marker_color=STRAT)
+    fig.update_layout(barmode="group", bargap=0.3)
+    return _layout(fig, title, height=340, pct_y=True)
+
+
+def return_bars(labels, returns, title=None):
+    colors = [POS if r >= 0 else NEG for r in returns]
+    fig = go.Figure(go.Bar(x=returns, y=labels, orientation="h", marker_color=colors,
+                           text=[f"{r:+.1%}" for r in returns], textposition="auto"))
+    fig.update_xaxes(tickformat=".0%")
+    fig.update_yaxes(autorange="reversed")
+    return _layout(fig, title, height=max(240, 34 * len(labels) + 80))
