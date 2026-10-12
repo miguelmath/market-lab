@@ -6,8 +6,7 @@ import streamlit as st
 from analytics import metrics
 from backtest.robustness import in_out_sample, rolling_sharpe
 from reports import plots
-from strategies.registry import STRATEGIES
-from ui.common import REBAL_OPTIONS, params_to_dict, run
+from ui.common import REBAL_OPTIONS, params_to_dict, run, subject_note
 
 LOOKBACK_SETS = {
     "1M": (21,), "3M": (63,), "6M": (126,), "12M": (252,),
@@ -15,7 +14,7 @@ LOOKBACK_SETS = {
 }
 
 
-def _sweep(prices, strategy, base, rows, cols, row_kind, col_kind, start, metric):
+def _sweep(prices, signal_fn, base, rows, cols, row_kind, col_kind, start, metric):
     from backtest.engine import run_backtest
     from ui.common import params_from_dict
 
@@ -35,7 +34,7 @@ def _sweep(prices, strategy, base, rows, cols, row_kind, col_kind, start, metric
                 elif kind == "cost_bps":
                     p.cost_bps = val
             try:
-                r = run_backtest(prices, STRATEGIES[strategy]["signal"], p, start=start).returns
+                r = run_backtest(prices, signal_fn, p, start=start).returns
                 out.loc[rl, cl] = metrics.summary(r)[metric]
             except ValueError:
                 pass
@@ -49,6 +48,7 @@ def page(s):
     st.title("Robustness")
     st.caption("A credible strategy works across a range of sensible settings and in data it "
                "was not tuned on. Show judges this page, not just your best backtest.")
+    subject_note(s)
 
     res = run(s)
     r = res.returns
@@ -69,10 +69,10 @@ def page(s):
                                      height=300), width="stretch")
 
     st.subheader("Parameter grid")
-    sig_name = STRATEGIES[s.strategy]["signal"].__name__
+    sig_name = s.signal_fn.__name__
     kinds = {"Target volatility": "target_vol", "Rebalance frequency": "rebalance",
              "Cost (bps)": "cost_bps"}
-    if sig_name == "tsmom":
+    if sig_name in ("tsmom", "combined"):
         kinds = {"Lookbacks": "lookbacks", **kinds}
     if s.params.sizing.method != "vol_target":
         kinds.pop("Target volatility")
@@ -91,7 +91,7 @@ def page(s):
 
     if st.button("Run grid", type="primary"):
         st.session_state["grid"] = _sweep(
-            s.prices, s.strategy, params_to_dict(s.params),
+            s.prices, s.signal_fn, params_to_dict(s.params),
             options[kinds[row_label]], options[kinds[col_label]],
             kinds[row_label], kinds[col_label], s.trade_start, metric)
         st.session_state["grid_meta"] = (row_label, col_label, metric)

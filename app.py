@@ -15,7 +15,9 @@ from ui.common import sidebar  # noqa: E402
 
 st.markdown("""
 <style>
-.block-container {padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1280px;}
+.block-container {padding-top: 4.75rem; padding-bottom: 3rem; max-width: 1280px;}
+h1, h2, h3 {overflow-wrap: anywhere; line-height: 1.2 !important;}
+[data-testid="stMetricValue"] > div {overflow: hidden; text-overflow: ellipsis;}
 h1 {font-weight: 700 !important; letter-spacing: -0.015em;}
 h3 {font-weight: 650 !important;}
 [data-testid="stMetric"] {background: var(--secondary-background-color); border-radius: 10px;

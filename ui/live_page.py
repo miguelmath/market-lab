@@ -13,8 +13,7 @@ from analytics.risk import risk_contributions
 from backtest.engine import current_targets
 from portfolio.sizing import shares_to_trade
 from reports import plots
-from strategies.registry import STRATEGIES
-from ui.common import current_user, get_store
+from ui.common import HELD, current_user, get_store, subject_note
 
 # database field -> column title shown in the app
 JOURNAL_COLS = {"entry_date": "Date", "kind": "Type", "decision": "Decision", "reasoning": "Reasoning",
@@ -26,12 +25,18 @@ def page(s):
     last_date = s.prices.dropna(how="all").index[-1]
     st.caption(f"Based on closing prices up to **{last_date:%A %d %B %Y}**. "
                "Rebalance on your fixed day only - consistency is what the judges assess.")
+    subject_note(s)
+    if s.strategy == HELD:
+        st.caption("With 'My portfolio, as held' the targets are simply your portfolio's weights, so the "
+                   "orders below rebalance your account back to them.")
 
-    signal_fn = STRATEGIES[s.strategy]["signal"]
+    signal_fn = s.signal_fn
     sig, vol, w, cov = current_targets(s.prices, signal_fn, s.params)
 
     prices = s.prices.ffill()
     table = pd.DataFrame({"Signal": sig, "Volatility": vol, "Target weight": w})
+    if s.strategy == HELD:
+        table = table.drop(columns="Signal")      # the "signal" is just your weight
     if signal_fn.__name__ in ("tsmom", "combined"):
         for lb in s.params.signal_kwargs.get("lookbacks", ()):
             table[f"{lb}d return"] = prices.iloc[-1] / prices.iloc[-1 - lb] - 1
@@ -50,7 +55,10 @@ def page(s):
 
     c1, c2 = st.columns([3, 2])
     pct = [c for c in table.columns if c != "Signal"]
-    c1.dataframe(table.style.format({**{c: "{:.1%}" for c in pct}, "Signal": "{:+.2f}"}),
+    fmt = {c: "{:.1%}" for c in pct}
+    if "Signal" in table:
+        fmt["Signal"] = "{:+.2f}"
+    c1.dataframe(table.style.format(fmt),
                  width="stretch", height=38 * len(table) + 40)
     c2.plotly_chart(plots.bar_weights(w), width="stretch")
 

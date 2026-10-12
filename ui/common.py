@@ -14,12 +14,19 @@ import streamlit as st
 import config
 from backtest.engine import BacktestParams, run_backtest
 from data import fetch
+from portfolio.optimise import fixed_weight_signal
 from portfolio.sizing import SizingParams
 from store.db import Store, database_url
 from strategies.registry import STRATEGIES
 
 REBAL_OPTIONS = {"Weekly (Friday)": "W-FRI", "Monthly": "ME", "Daily": "D"}
 CUR = "$"   # US-listed ETFs are priced in dollars
+
+# Extra "strategy" offered when a portfolio is the research subject: just hold its weights.
+HELD = "My portfolio, as held"
+HELD_SPEC = {"signal": None, "sizing": "fixed",
+             "description": "Hold the portfolio's own weights, rebalanced back to them on schedule. "
+                            "No signals: this tests the portfolio exactly as you built it."}
 
 DATA_ERROR = ("Yahoo Finance sometimes limits requests. Wait a minute and refresh the page, "
               "or choose **Synthetic demo** under Settings → Data to explore the app meanwhile.")
@@ -51,18 +58,31 @@ def params_from_dict(d):
     return BacktestParams(**d)
 
 
+def signal_for(strategy, weights_items=None):
+    """The signal function behind a strategy name (HELD = fixed portfolio weights)."""
+    if strategy == HELD:
+        return fixed_weight_signal(dict(weights_items or ()))
+    return STRATEGIES[strategy]["signal"]
+
+
+def spec_for(strategy):
+    return HELD_SPEC if strategy == HELD else STRATEGIES[strategy]
+
+
 @st.cache_data(show_spinner="Running backtest…", max_entries=64)
-def cached_backtest(prices, strategy, params_dict, start=None):
-    signal_fn = STRATEGIES[strategy]["signal"]
+def cached_backtest(prices, strategy, params_dict, start=None, weights_items=None):
+    signal_fn = signal_for(strategy, weights_items)
     return run_backtest(prices, signal_fn, params_from_dict(params_dict), start=start)
 
 
 def run(s, strategy=None, params=None, prices=None):
     """Backtest helper used by the research pages."""
+    strategy = strategy or s.strategy
     return cached_backtest(prices if prices is not None else s.prices,
-                           strategy or s.strategy,
+                           strategy,
                            params_to_dict(params or s.params),
-                           s.trade_start)
+                           s.trade_start,
+                           s.weights_items if strategy == HELD else None)
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +129,8 @@ def page_header(title, subtitle=None):
 def money(x, signed=False):
     if x is None or x != x:
         return "–"
+    if abs(x) < 0.5:                 # avoid "-$0" from rounding noise
+        x = 0.0
     sign = "+" if signed and x > 0 else ("-" if x < 0 else "")
     return f"{sign}{CUR}{abs(x):,.0f}"
 
@@ -124,11 +146,33 @@ def section(title, caption=None):
 # ---------------------------------------------------------------------------
 
 class Settings:
-    def __init__(self, source, requested, start, end, benchmark, strategy, params, trade_start, csv_bytes):
+    def __init__(self, source, requested, start, end, benchmark, strategy, params, trade_start, csv_bytes,
+                 subject_label="Research universe", weights=None):
         self.source, self.requested, self.start, self.end = source, requested, start, end
         self.benchmark, self.strategy, self.params = benchmark, strategy, params
         self.trade_start, self.csv_bytes = trade_start, csv_bytes
+        self.subject_label = subject_label
+        self.weights = weights            # dict ticker -> weight when a portfolio is the subject
         self._loaded = None
+
+    @property
+    def weights_items(self):
+        if not self.weights:
+            return None
+        return tuple(sorted((t, float(w)) for t, w in self.weights.items() if t in self.tickers))
+
+    @property
+    def signal_fn(self):
+        return signal_for(self.strategy, self.weights_items)
+
+    @property
+    def description(self):
+        return spec_for(self.strategy)["description"]
+
+    @property
+    def label(self):
+        """Short name for the thing being tested, used in chart legends."""
+        return "Your portfolio" if self.strategy == HELD else "Strategy"
 
     def _load(self):
         if self._loaded is not None:
@@ -206,6 +250,43 @@ def sidebar():
             st.markdown(":material/account_circle: Not signed in")
             st.page_link("views/account.py", label="Sign in / create account", icon=":material/login:")
 
+    # ---- research subject ---------------------------------------------
+    subject_label, weights = "Research universe", None
+    options = {"universe": "Research universe"}
+    builder = st.session_state.get("builder")
+    if builder and builder.get("tickers"):
+        options["builder"] = (f"Draft · {builder['name']}" if builder.get("name") else "Draft (Make my portfolio)")
+    saved = {}
+    if user:
+        try:
+            saved = {f"saved:{p['id']}": p for p in get_store().list_portfolios(user["id"])}
+        except Exception:
+            saved = {}
+        options.update({k: p["name"] for k, p in saved.items()})
+    if "subject_next" in st.session_state:          # set by "Analyse in Research" buttons
+        st.session_state["subject"] = st.session_state.pop("subject_next")
+    if st.session_state.get("subject") not in options:
+        st.session_state["subject"] = "universe"
+    with sb.container(border=True):
+        subject = st.selectbox("Research subject", list(options), format_func=options.get, key="subject",
+                               help="What the Research and Live signals pages analyse: the research "
+                                    "universe, or the assets and weights of one of your portfolios.")
+        if subject == "builder":
+            amounts = {t: float(builder["amounts"].get(t, 0.0)) for t in builder["tickers"]}
+            total = sum(amounts.values()) + float(builder.get("cash", 0.0))
+            weights = {t: a / total for t, a in amounts.items() if total and a}
+            subject_label = options["builder"]
+        elif subject in saved:
+            p = saved[subject]
+            total = sum(h["amount"] for h in p["holdings"]) + p["cash"]
+            weights = {h["ticker"]: h["amount"] / total for h in p["holdings"] if total and h["amount"]}
+            subject_label = p["name"]
+        if subject != "universe" and not weights:
+            st.caption("This portfolio has no amounts yet, so the research universe is used instead.")
+            weights = None
+        elif weights:
+            st.caption(", ".join(f"{t} {w:.0%}" for t, w in weights.items()))
+
     sb.markdown("#### Settings")
     sb.caption("Used by every page. Defaults come from your rulebook in config.py.")
 
@@ -219,7 +300,8 @@ def sidebar():
             up = st.file_uploader("CSV: first column dates, one column per ticker", type="csv")
             csv_bytes = up.getvalue() if up is not None else None
         preset = st.selectbox("Research universe", list(config.PRESETS) + ["Custom"],
-                              help="The instruments used on the Research and Live signals pages.")
+                              help="The instruments used on the Research and Live signals pages "
+                                   "when the Research subject is the research universe.")
         default = ", ".join(config.PRESETS.get(preset, config.TICKERS))
         raw = st.text_area("Tickers (comma separated)", default, height=80,
                            disabled=(preset != "Custom" and source != "Upload CSV"))
@@ -228,12 +310,19 @@ def sidebar():
         start = c1.date_input("History from", pd.Timestamp(config.START_DATE), min_value=pd.Timestamp("1990-01-01"))
         end = c2.date_input("To", pd.Timestamp.today())
     requested = [t.strip().upper() for t in raw.split(",") if t.strip()]
+    if weights:
+        requested = list(weights)
 
     # ---- strategy -------------------------------------------------------
     with sb.expander("Strategy & signals", icon=":material/insights:"):
-        strategy = st.selectbox("Strategy", list(STRATEGIES), key="strategy")
-        spec = STRATEGIES[strategy]
-        name = spec["signal"].__name__
+        choices = ([HELD] if weights else []) + list(STRATEGIES)
+        if st.session_state.get("strategy") not in choices:
+            st.session_state["strategy"] = choices[0]
+        strategy = st.selectbox("Strategy", choices, key="strategy",
+                                help="With a portfolio as the subject, choose 'My portfolio, as held' to test "
+                                     "your own weights, or a strategy to run it on the same assets.")
+        spec = spec_for(strategy)
+        name = spec["signal"].__name__ if spec["signal"] else "fixed_weights"
         sig_kwargs = {}
         if name in ("tsmom", "combined"):
             lbs = st.multiselect("Momentum lookbacks (trading days)", [5, 10, 21, 42, 63, 126, 189, 252],
@@ -247,6 +336,8 @@ def sidebar():
         elif name == "sma_trend":
             sig_kwargs = {"fast": st.number_input("Fast average (days)", 5, 200, 50),
                           "slow": st.number_input("Slow average (days)", 20, 400, 200)}
+        elif name == "fixed_weights":
+            st.caption("Holds your portfolio's weights. Rebalancing and costs come from Execution.")
         else:
             st.caption("This strategy has no signal settings.")
 
@@ -274,13 +365,32 @@ def sidebar():
         sizing=SizingParams(method=spec["sizing"], target_vol=target_vol, max_weight=max_w,
                             max_gross=max_g, allow_short=allow_short),
         rebalance=REBAL_OPTIONS[rebal], cost_bps=cost, trade_buffer=buffer,
-        vol_halflife=int(vol_hl), dd_trigger=dd_trig if dd_on else None, risk_free=rf,
+        vol_halflife=int(vol_hl), dd_trigger=dd_trig if (dd_on and strategy != HELD) else None, risk_free=rf,
     )
     if source.startswith("Synthetic"):
         sb.warning("Synthetic demo data: results are meaningless for real decisions.", icon=":material/science:")
 
     return Settings(source, requested, str(start), str(end), benchmark, strategy, params,
-                    str(trade_start) if trade_start else None, csv_bytes)
+                    str(trade_start) if trade_start else None, csv_bytes, subject_label, weights)
+
+
+def subject_note(s):
+    """One line under each research page title saying what is being analysed."""
+    if s.weights:
+        mix = ", ".join(f"{t} {w:.0%}" for t, w in s.weights.items())
+        st.caption(f":material/pie_chart: Analysing **{s.subject_label}** ({mix}) with "
+                   f"**{s.strategy}**. Change this under Research subject in the sidebar.")
+    else:
+        st.caption(f":material/public: Analysing the research universe with **{s.strategy}**. "
+                   "To test one of your portfolios, pick it under Research subject in the sidebar.")
+
+
+def analyse_button(subject_key, label="Test in Research tools", key=None):
+    """Button that makes a portfolio the research subject and opens the Backtest page."""
+    if st.button(label, icon=":material/science:", key=key or f"analyse_{subject_key}"):
+        st.session_state["subject_next"] = subject_key
+        st.session_state.pop("strategy", None)
+        st.switch_page("views/backtest.py")
 
 
 def settings():
@@ -296,11 +406,13 @@ def rulebook_text(s):
     lines = [
         f"**Strategy:** {s.strategy}",
         f"**Universe:** {', '.join(s.tickers)}",
-        f"**Signal:** {STRATEGIES[s.strategy]['description']}",
+        f"**Signal:** {s.description}",
     ]
     if p.signal_kwargs:
         lines.append("**Signal parameters:** " + ", ".join(f"{k} = {v}" for k, v in p.signal_kwargs.items()))
-    if sz.method == "vol_target":
+    if s.strategy == HELD:
+        lines.append("**Weights:** " + ", ".join(f"{t} {w:.1%}" for t, w in s.weights.items()))
+    elif sz.method == "vol_target":
         lines.append(f"**Sizing:** inverse-volatility weights (EWMA half-life {p.vol_halflife} days), "
                      f"scaled so forecast portfolio volatility = {sz.target_vol:.0%} using a "
                      f"{p.cov_window}-day covariance matrix.")

@@ -21,6 +21,12 @@ the `main` branch of this repository updates the website automatically within a 
 | Trading | Live signals | This week's signals, exact orders, decision journal (saved to your account) |
 | Account | Account | Sign in / create account |
 
+**Research subject** (top of the sidebar) chooses what the Research and Live signals pages
+analyse: the research universe, the portfolio you're building, or any saved portfolio. With a
+portfolio selected, the strategy list adds **My portfolio, as held**, which tests your exact
+weights (rebalanced on schedule); pick any other strategy to run it on the same assets instead.
+The **Test in Research tools** buttons on the portfolio pages do this in one click.
+
 Settings in the sidebar (data, strategy, risk, execution) apply to every page. Their
 defaults come from `config.py`, the pre-committed rulebook.
 

@@ -4,7 +4,6 @@ only drawing.
 """
 
 import numpy as np
-import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
@@ -17,10 +16,14 @@ SEQ = px.colors.qualitative.Safe
 
 
 def _layout(fig, title=None, height=420, pct_y=False):
+    # Legend sits BELOW the plot so it can never collide with the title, and the
+    # title gets its own band at the top.
     fig.update_layout(
-        title=title, height=height, margin=dict(l=10, r=10, t=50 if title else 20, b=10),
-        hovermode="x unified", legend=dict(orientation="h", y=1.02, x=0, yanchor="bottom"),
-        template="plotly_white",
+        title=dict(text=title, x=0, xanchor="left", y=0.98, yanchor="top", font=dict(size=15)) if title else None,
+        height=height, margin=dict(l=10, r=10, t=56 if title else 16, b=48),
+        hovermode="x unified",
+        legend=dict(orientation="h", yref="container", y=0.0, yanchor="bottom", x=0, xanchor="left"),
+        template="plotly_white", uniformtext=dict(minsize=9, mode="hide"),
     )
     if pct_y:
         fig.update_yaxes(tickformat=".0%")
@@ -35,7 +38,8 @@ def equity_curves(curves, log=True, title="Growth of 1"):
         fig.add_scatter(x=s.index, y=s.values, name=name,
                         line=dict(color=color, width=2.2 if i == 0 else 1.5))
     if log:
-        fig.update_yaxes(type="log")
+        # "D2" puts ticks at 1, 2, 5, 10... and the format avoids the bare 2-9 minor labels
+        fig.update_yaxes(type="log", dtick="D2", tickformat=".2~f")
     return _layout(fig, title)
 
 
@@ -63,7 +67,8 @@ def bar_weights(weights, title="Target weights"):
     w = weights.sort_values()
     colors = [POS if v > 0 else NEG for v in w.values]
     fig = go.Figure(go.Bar(x=w.values, y=w.index, orientation="h", marker_color=colors,
-                           text=[f"{v:+.1%}" for v in w.values], textposition="outside"))
+                           text=[f"{v:+.1%}" for v in w.values], textposition="auto",
+                           insidetextanchor="end", textfont=dict(color="white")))
     fig.update_xaxes(tickformat=".0%")
     return _layout(fig, title, height=max(260, 28 * len(w) + 80))
 
@@ -77,7 +82,7 @@ def contribution_bar(contrib, title="Return contribution by asset"):
 
 
 def heatmap(df, title=None, fmt=".2f", diverging=True, zmid=0):
-    fig = px.imshow(df.astype(float), text_auto=fmt, aspect="auto",
+    fig = px.imshow(df.astype(float), text_auto=fmt if len(df.columns) <= 14 else False, aspect="auto",
                     color_continuous_scale="RdBu" if diverging else "Blues",
                     color_continuous_midpoint=zmid if diverging else None)
     fig.update_layout(coloraxis_showscale=False)
@@ -87,6 +92,7 @@ def heatmap(df, title=None, fmt=".2f", diverging=True, zmid=0):
 def monthly_heatmap(grid, title="Monthly returns"):
     fig = px.imshow(grid.astype(float), text_auto=".1%", aspect="auto",
                     color_continuous_scale="RdYlGn", color_continuous_midpoint=0)
+    fig.update_traces(textfont_size=10)
     fig.update_layout(coloraxis_showscale=False)
     fig.update_yaxes(type="category")
     return _layout(fig, title, height=max(300, 26 * len(grid) + 100))
@@ -142,11 +148,17 @@ def fan_chart(paths, title="Simulated paths", n_show=60):
 def donut(values, title=None, hole=0.6):
     """Allocation donut. values: Series label -> positive amount."""
     v = values[values.abs() > 1e-9].abs()
-    fig = go.Figure(go.Pie(labels=v.index, values=v.values, hole=hole, sort=False,
-                           marker=dict(colors=SEQ[: len(v)], line=dict(color="white", width=2)),
-                           textinfo="label+percent", textposition="outside"))
-    fig.update_layout(showlegend=False)
-    return _layout(fig, title, height=320)
+    colors = [SEQ[i % len(SEQ)] for i in range(len(v))]
+    fig = go.Figure(go.Pie(labels=list(v.index), values=v.values, hole=hole, sort=False,
+                           marker=dict(colors=colors, line=dict(color="white", width=2)),
+                           textinfo="percent", textposition="inside", insidetextorientation="horizontal",
+                           hovertemplate="%{label}: %{percent}<extra></extra>"))
+    fig = _layout(fig, title, height=320)
+    # labels go in a legend on the right, so small slices never produce overlapping text
+    fig.update_layout(showlegend=True, hovermode=False,
+                      legend=dict(orientation="v", x=1.0, y=0.5, xanchor="left", yanchor="middle", yref="paper"),
+                      margin=dict(l=10, r=10, t=56 if title else 16, b=10))
+    return fig
 
 
 def compare_weights(current, optimal, title="Current vs optimal weights"):

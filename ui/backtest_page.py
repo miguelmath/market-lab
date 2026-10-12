@@ -9,33 +9,43 @@ from analytics import metrics
 from analytics.returns import get_returns
 from analytics.risk import drawdown
 from reports import plots
-from ui.common import rulebook_text, run
+from ui.common import HELD, cached_backtest, params_to_dict, rulebook_text, run, subject_note
 
 
 def page(s):
     st.title("Backtest")
     st.caption("Signals use data up to each close and are traded from the next day. "
                "Costs, the no-trade buffer and the drawdown rule are all applied.")
+    subject_note(s)
 
     res = run(s)
     strat = res.returns
 
     # comparison series
-    series = {"Strategy": strat}
-    kw = {"Strategy": dict(turnover=res.turnover, gross=res.gross, rf=s.params.risk_free)}
+    name = s.label
+    series = {name: strat}
+    kw = {name: dict(turnover=res.turnover, gross=res.gross, rf=s.params.risk_free)}
     if s.bench is not None:
         b = get_returns(s.bench.to_frame()).iloc[:, 0].reindex(strat.index).fillna(0)
         series[f"Buy & hold {s.benchmark}"] = b
-        kw["Strategy"]["benchmark"] = b
+        kw[name]["benchmark"] = b
     if s.strategy != "Equal weight (rebalanced)":
         p_eq = copy.deepcopy(s.params)
         p_eq.sizing.method, p_eq.signal_kwargs, p_eq.dd_trigger = "equal", {}, None
         p_eq.sizing.allow_short = False
         eq = run(s, "Equal weight (rebalanced)", p_eq).returns.reindex(strat.index).fillna(0)
         series["Equal weight"] = eq
+    if s.strategy == HELD:
+        # the competition strategy on exactly the same assets, for comparison
+        p_sig = copy.deepcopy(s.params)
+        p_sig.sizing.method = "vol_target"
+        p_sig.signal_kwargs = {"lookbacks": tuple(s.params.signal_kwargs.get("lookbacks", (21, 63, 252)))}
+        sig = cached_backtest(s.prices, "Combined signals (momentum + trend)", params_to_dict(p_sig),
+                              s.trade_start).returns.reindex(strat.index).fillna(0)
+        series["Signals strategy, same assets"] = sig
     st.session_state["last_backtest"] = {"returns": strat, "label": s.strategy}
 
-    m = metrics.summary(strat, **kw["Strategy"])
+    m = metrics.summary(strat, **kw[name])
     k = st.columns(6)
     k[0].metric("CAGR", f"{m['CAGR']:.1%}")
     k[1].metric("Volatility", f"{m['Volatility']:.1%}")

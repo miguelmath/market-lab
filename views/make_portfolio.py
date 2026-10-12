@@ -7,8 +7,8 @@ import config
 from portfolio.optimise import METHOD_HELP, METHODS
 from portfolio.valuation import make_holdings
 from reports import plots
-from ui.common import (CUR, all_known_tickers, current_user, get_store, money, page_header,
-                       section, settings)
+from ui.common import (CUR, all_known_tickers, analyse_button, current_user, get_store, money,
+                       page_header, section, settings)
 from ui.portfolio_tools import (fixed_returns, optimal_returns, run_optimiser, stats, style_trades,
                                 trades_table)
 
@@ -111,6 +111,7 @@ with st.container(border=True):
                                         "Volatility": "{:.1%}", "Signal": "{:+.2f}"}, na_rep="–"),
                  width="stretch")
     st.caption("Signal runs from −1 (strong downtrend) to +1 (strong uptrend), averaging all the app's signals.")
+    analyse_button("builder", "Test this portfolio in the Research tools", key="analyse_builder")
 
 # ------------------------------------------------------------- 4. optimise
 with st.container(border=True):

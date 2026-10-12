@@ -9,6 +9,7 @@ from analytics.returns import get_returns, normalise
 from analytics.risk import drawdown, ewma_vol
 from data import fetch
 from reports import plots
+from ui.common import subject_note
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -43,15 +44,17 @@ def snapshot_table(prices):
 
 def page(s):
     st.title("Market explorer")
-    st.caption("Recent performance, trend and risk for every instrument in your research universe "
-               "(Settings → Data).")
+    st.caption("Recent performance, trend and risk for every instrument being analysed.")
+    subject_note(s)
     prices = s.prices.copy()
     if s.bench is not None and s.benchmark not in prices:
         prices[s.benchmark] = s.bench
 
     st.subheader("Snapshot")
     snap = snapshot_table(prices)
-    pct = ["1M", "3M", "6M", "12M", "Vol (EWMA)", "Max DD", "Below peak"]
+    if s.weights:
+        snap.insert(0, "Weight", pd.Series(s.weights).reindex(snap.index))
+    pct = ["1M", "3M", "6M", "12M", "Vol (EWMA)", "Max DD", "Below peak"] + (["Weight"] if s.weights else [])
     st.dataframe(
         snap.style.format({**{c: "{:.1%}" for c in pct}, "Last": "{:,.2f}", "Sharpe (full)": "{:.2f}"})
         .map(lambda v: "color:#16a34a" if isinstance(v, float) and v > 0 else

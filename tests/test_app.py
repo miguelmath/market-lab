@@ -113,3 +113,41 @@ def test_groups_create_join_leaderboard():
     at2.run()
     ok(at2)
     assert any("Leaderboard" in m.value for m in at2.markdown)
+
+
+RESEARCH = ["views/explorer.py", "views/backtest.py", "views/robustness.py", "views/montecarlo.py", "views/live.py"]
+
+
+@pytest.mark.parametrize("page", RESEARCH)
+def test_research_pages_with_portfolio_subject(page):
+    user = _user("researcher")
+    from store.db import Store
+    store = Store(os.environ["MARKET_LAB_DB_URL"])
+    if not store.list_portfolios(user["id"]):
+        store.save_portfolio(user["id"], "Test mix", [
+            {"ticker": "SPY", "amount": 5000, "shares": 50, "price": 100},
+            {"ticker": "GLD", "amount": 3000, "shares": 30, "price": 100},
+            {"ticker": "TLT", "amount": -1000, "shares": -10, "price": 100}], 3000)
+    pid = store.list_portfolios(user["id"])[0]["id"]
+    for subject in ["builder", f"saved:{pid}"]:
+        at = AppTest.from_file(APP, default_timeout=180)
+        at.session_state["user"] = user
+        at.session_state["builder"] = {"id": None, "name": "", "note": "", "shared": True, "method": "signals",
+                                       "tickers": ["SPY", "EFA", "IEF"],
+                                       "amounts": {"SPY": 6000.0, "EFA": 2000.0, "IEF": 2000.0}, "cash": 0.0}
+        at.session_state["subject_next"] = subject
+        at.run()
+        at.selectbox(key="src").set_value("Synthetic demo (offline)")
+        at.run()
+        at.switch_page(page)
+        at.run()
+        ok(at)
+        assert at.selectbox(key="strategy").value == "My portfolio, as held"
+        if page.endswith("robustness.py"):
+            next(b for b in at.button if b.label == "Run grid").click()
+            at.run()
+            ok(at)
+        # the same page with a signal strategy on the portfolio's assets
+        at.selectbox(key="strategy").set_value("Time-series momentum (vol-targeted)")
+        at.run()
+        ok(at)

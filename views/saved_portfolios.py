@@ -6,7 +6,7 @@ import streamlit as st
 from portfolio.optimise import METHOD_HELP, METHODS
 from portfolio.valuation import make_holdings, value_holdings
 from reports import plots
-from ui.common import get_store, money, page_header, require_user, settings
+from ui.common import analyse_button, get_store, money, page_header, require_user, settings
 from ui.portfolio_tools import run_optimiser, style_trades, trades_table
 
 s = settings()
@@ -60,6 +60,8 @@ with st.container(border=True):
     c1.subheader(p["name"])
     c1.caption(f"Started {p['created_at']:%d %b %Y} · last updated {p['updated_at']:%d %b %Y}"
                + (f" · {p['note']}" if p["note"] else ""))
+    with c1:
+        analyse_button(f"saved:{pid}", key=f"analyse_saved_{pid}")
     c2.metric("Return since start", f"{ret:+.1%}", money(p["_value"] - p["start_value"], signed=True))
 
     tab_hold, tab_adj, tab_manage = st.tabs(["Holdings", "Suggested adjustments", "Manage"])
