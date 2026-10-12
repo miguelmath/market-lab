@@ -1,0 +1,98 @@
+"""
+Tests for the core maths. Run from the market_lab folder with:  pytest -q
+
+Each test checks one thing you could verify by hand.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from analytics import metrics, montecarlo as mc
+from analytics.returns import get_returns
+from backtest.engine import BacktestParams, run_backtest
+from data.fetch import synthetic_prices
+from portfolio.sizing import SizingParams, apply_caps, target_weights_array, shares_to_trade
+from strategies import momentum
+
+
+def toy():
+    return pd.DataFrame({"A": [100, 102, 101, 105], "B": [50, 50, 55, 54]},
+                        index=pd.bdate_range("2024-01-01", periods=4), dtype=float)
+
+
+def test_simple_and_log_returns():
+    r = get_returns(toy())
+    assert r["A"].iloc[0] == pytest.approx(0.02)
+    lr = get_returns(toy(), "log")
+    assert lr["A"].iloc[0] == pytest.approx(np.log(1.02))
+    with pytest.raises(ValueError):
+        get_returns(toy(), "weird")
+
+
+def test_tsmom_signal_has_no_lookahead():
+    px = synthetic_prices(["X", "Y"], "2015-01-01", "2020-01-01")
+    full = momentum.tsmom(px, (21, 63))
+    cut = momentum.tsmom(px.iloc[:800], (21, 63))
+    # changing the FUTURE must not change today's signal
+    pd.testing.assert_frame_equal(full.iloc[:800], cut)
+
+
+def test_caps_and_long_only():
+    p = SizingParams(max_weight=0.25, max_gross=1.0, allow_short=False)
+    w = apply_caps(np.array([0.6, -0.4, 0.3, 0.3, 0.3]), p)
+    assert w.min() >= 0 and w.max() <= 0.25 + 1e-12
+    assert np.abs(w).sum() <= 1.0 + 1e-12
+
+
+def test_vol_target_hits_target_when_uncapped():
+    p = SizingParams(target_vol=0.10, max_weight=10, max_gross=10, allow_short=True)
+    vol = np.array([0.15, 0.30])
+    cov = np.diag(vol ** 2)
+    w = target_weights_array(np.array([1.0, -1.0]), vol, cov, p)
+    assert np.sqrt(w @ cov @ w) == pytest.approx(0.10)
+    # equal risk: weight x vol is the same size for both assets
+    assert abs(w[0] * vol[0]) == pytest.approx(abs(w[1] * vol[1]))
+
+
+def test_engine_matches_hand_calculation():
+    """100% long one asset, no costs: strategy return must equal the asset's return."""
+    px = synthetic_prices(["A"], "2018-01-01", "2020-01-01")
+    params = BacktestParams(sizing=SizingParams(method="equal", max_weight=1, max_gross=1),
+                            cost_bps=0, trade_buffer=0, dd_trigger=None, rebalance="ME")
+    res = run_backtest(px, momentum.always_long, params)
+    asset = get_returns(px)["A"].reindex(res.returns.index)
+    # first day: we only bought at the close, so no return yet
+    np.testing.assert_allclose(res.returns.iloc[1:], asset.iloc[1:], atol=1e-12)
+
+
+def test_costs_reduce_returns():
+    px = synthetic_prices(["A", "B", "C"], "2012-01-01", "2020-01-01")
+    base = dict(signal_kwargs={"lookbacks": (21, 63)}, dd_trigger=None)
+    free = run_backtest(px, momentum.tsmom, BacktestParams(cost_bps=0, **base))
+    paid = run_backtest(px, momentum.tsmom, BacktestParams(cost_bps=20, **base))
+    assert paid.equity.iloc[-1] < free.equity.iloc[-1]
+    assert paid.costs.sum() > 0
+
+
+def test_metrics_on_known_series():
+    r = pd.Series([0.01] * 252, index=pd.bdate_range("2020-01-01", periods=252))
+    assert metrics.ann_return(r) == pytest.approx(1.01 ** 252 - 1)
+    assert metrics.max_drawdown(r) == 0
+
+
+def test_monte_carlo_shapes():
+    r = pd.Series(np.random.default_rng(0).normal(0, 0.01, 1000))
+    sims = mc.block_bootstrap(r, horizon=21, n_sims=300, block=5)
+    assert sims.shape == (21, 300)
+    assert mc.paths(sims).shape == (22, 300)
+    stats = mc.outcome_stats(mc.paths(sims)[-1] - 1)
+    assert 0 <= stats["Probability of loss"] <= 1
+
+
+def test_orders():
+    w = pd.Series({"A": 0.5, "B": -0.25})
+    px = pd.Series({"A": 100.0, "B": 50.0})
+    o = shares_to_trade(w, px, 10_000, pd.Series({"A": 20, "B": 0}))
+    assert o.loc["A", "Order (shares)"] == 30
+    assert o.loc["B", "Order (shares)"] == -50

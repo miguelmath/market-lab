@@ -1,0 +1,120 @@
+"""
+data/fetch.py - everything that talks to the outside world.
+
+Nothing else in the project imports yfinance. If you switch data source
+later, this is the only file that changes.
+"""
+
+import numpy as np
+import pandas as pd
+
+from data import cache
+
+
+def get_prices(tickers, start, end=None, use_cache=True):
+    """Download adjusted daily closing prices: dates as rows, one column per ticker."""
+    import yfinance as yf  # imported here so offline/demo mode works without it
+
+    tickers = list(dict.fromkeys(t.strip().upper() for t in tickers if t.strip()))
+    if not tickers:
+        raise ValueError("No tickers given.")
+
+    if use_cache:
+        cached = cache.load(tickers, start, end)
+        if cached is not None:
+            return cached
+
+    raw = yf.download(tickers, start=start, end=end, auto_adjust=True,
+                      progress=False, threads=True)
+    if raw is None or raw.empty:
+        raise ValueError(f"No data returned for {tickers}. Check the tickers and dates.")
+
+    # yfinance returns columns like ("Close", "SPY"); keep only the Close block
+    if isinstance(raw.columns, pd.MultiIndex):
+        prices = raw["Close"]
+    else:
+        prices = raw[["Close"]].rename(columns={"Close": tickers[0]})
+    if isinstance(prices, pd.Series):
+        prices = prices.to_frame(tickers[0])
+
+    prices = prices.dropna(how="all")
+    missing = [t for t in tickers if t not in prices.columns or prices[t].isna().all()]
+    prices = prices.drop(columns=[t for t in missing if t in prices.columns])
+    if prices.empty:
+        raise ValueError(f"No valid data for any of {tickers}.")
+
+    prices.index = pd.to_datetime(prices.index).tz_localize(None)
+    prices = prices[[t for t in tickers if t in prices.columns]]
+    prices.attrs["missing"] = missing
+
+    if use_cache:
+        cache.save(prices, tickers, start, end)
+    return prices
+
+
+def get_info(ticker):
+    """Return a dict of descriptive data (name, sector, valuation...) for one ticker."""
+    import yfinance as yf
+
+    try:
+        info = yf.Ticker(ticker).info or {}
+    except Exception:
+        info = {}
+
+    fields = {
+        "Name": "longName", "Type": "quoteType", "Exchange": "exchange",
+        "Currency": "currency", "Sector": "sector", "Industry": "industry",
+        "Category": "category", "Market cap": "marketCap", "Total assets": "totalAssets",
+        "Trailing P/E": "trailingPE", "Forward P/E": "forwardPE",
+        "Price/Book": "priceToBook", "Dividend yield": "dividendYield",
+        "Expense ratio": "netExpenseRatio", "Beta": "beta",
+        "52w high": "fiftyTwoWeekHigh", "52w low": "fiftyTwoWeekLow",
+    }
+    out = {label: info.get(key) for label, key in fields.items()}
+    out = {k: v for k, v in out.items() if v not in (None, "", "None")}
+    out["_summary"] = info.get("longBusinessSummary", "")
+    return out
+
+
+def synthetic_prices(tickers, start="2006-01-01", end=None, seed=42):
+    """
+    Generate realistic fake prices (with trends and volatility regimes).
+
+    Used for offline demo and for tests: lets you check the whole pipeline
+    without internet. Never use these results for real decisions.
+    """
+    tickers = list(dict.fromkeys(tickers))
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range(start, end or pd.Timestamp.today().normalize())
+    n, k = len(dates), len(tickers)
+
+    vols = rng.uniform(0.06, 0.35, k) / np.sqrt(252)
+    # slowly changing drift creates trends for momentum to find
+    drift = np.zeros((n, k))
+    level = rng.normal(0, 0.15, k)
+    for i in range(n):
+        if i % 63 == 0:
+            level = 0.7 * level + rng.normal(0, 0.15, k)
+        drift[i] = level / 252
+    # correlated shocks via a common factor
+    common = rng.normal(0, 1, (n, 1))
+    idio = rng.normal(0, 1, (n, k))
+    loadings = rng.uniform(-0.3, 0.8, k)
+    shocks = (loadings * common + np.sqrt(1 - loadings**2) * idio) * vols
+    regime = 1 + 0.8 * (np.sin(np.arange(n) / 400) > 0.6)  # periodic stress
+    rets = drift + shocks * regime[:, None]
+    prices = 100 * np.exp(np.cumsum(rets, axis=0))
+    return pd.DataFrame(prices, index=dates, columns=list(tickers))
+
+
+def load_csv(file):
+    """Read a user-supplied CSV: first column dates, other columns prices."""
+    df = pd.read_csv(file, index_col=0, parse_dates=True)
+    df = df.apply(pd.to_numeric, errors="coerce").dropna(how="all").sort_index()
+    if df.empty:
+        raise ValueError("CSV contained no numeric price data.")
+    return df
+
+
+if __name__ == "__main__":
+    print(get_prices(["SPY", "GLD"], "2024-01-01", "2024-03-01").head())
