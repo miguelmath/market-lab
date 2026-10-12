@@ -140,7 +140,7 @@ def test_groups_compare_portfolios():
     at = open_app("views/groups.py", a)
     ok(at)
     assert any("Compare portfolios" in m.value for m in at.markdown)
-    assert any("wins" in str(m.value) for m in at.metric), "scorecard missing"
+    assert any(" / " in str(m.value) for m in at.metric), "scorecard missing"
     assert any("Scorecard" in m.value for m in at.markdown)
     # every history length and metric choice renders
     for period in ["1 year", "Longest shared history"]:
@@ -150,6 +150,18 @@ def test_groups_compare_portfolios():
     at.selectbox(key=f"cmp_metric_{g['id']}").set_value("Max drawdown")
     at.run()
     ok(at)
+    for i in range(5):                                # more than the old 6-portfolio limit
+        u = _user(f"cmp_x{i}")
+        store.join_group(g["code"], u["id"])
+        store.save_portfolio(u["id"], f"Extra {i}", [{"ticker": "SPY", "amount": 1000, "shares": 10, "price": 100},
+                                                     {"ticker": "IEF", "amount": 1000 + i * 100, "shares": 10, "price": 100}], 0)
+    at = open_app("views/groups.py", a)
+    ok(at)
+    next(btn for btn in at.button if btn.label.startswith("Select all")).click()
+    at.run()
+    ok(at)
+    assert len(at.multiselect(key=f"cmp_pick_{g['id']}").value) == 8
+    assert sum(" / " in str(m.value) for m in at.metric) == 8
     at.multiselect(key=f"cmp_pick_{g['id']}").set_value(["cmp_a · Equity heavy"])
     at.run()
     ok(at)

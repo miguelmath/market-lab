@@ -110,12 +110,20 @@ def price_chart(ohlc_or_close, ticker, sma=(50, 200)):
     return _layout(fig, f"{ticker} price (adjusted)")
 
 
+MANY = px.colors.qualitative.Dark24 + px.colors.qualitative.Light24   # 48 distinct colours
+
+
 def line_chart(df, title=None, pct_y=False, height=380):
     fig = go.Figure()
+    pal = SEQ if len(df.columns) <= 6 else MANY
     for i, c in enumerate(df.columns):
         fig.add_scatter(x=df.index, y=df[c], name=str(c),
-                        line=dict(color=SEQ[i % len(SEQ)], width=1.6))
-    return _layout(fig, title, height=height, pct_y=pct_y)
+                        line=dict(color=pal[i % len(pal)], width=1.6))
+    fig = _layout(fig, title, height=height, pct_y=pct_y)
+    rows = -(-len(df.columns) // 3)                  # legend wraps about 3 names per row
+    if rows > 1:                                     # make room below the plot so it never overlaps
+        fig.update_layout(margin=dict(b=48 + 24 * (rows - 1)))
+    return fig
 
 
 def histogram(x, title=None, marker=None):

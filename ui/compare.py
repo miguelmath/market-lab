@@ -96,6 +96,11 @@ def _fmt(kind, v):
     return f"{v:.2f}"
 
 
+def _legend_px(df):
+    """Extra chart height for the legend rows when many portfolios are drawn."""
+    return 24 * max(0, -(-len(df.columns) // 3) - 1)
+
+
 def _trailing(r, n):
     r = r.dropna()
     return float((1 + r.iloc[-n:]).prod() - 1) if len(r) >= n else np.nan
@@ -222,13 +227,26 @@ def render(s, ports, px_by, bench_by, key):
         return
     opts = {p["_label"]: p for p in ports}
     labels = list(opts)
+    pick_key = f"cmp_pick_{key}"
+    if pick_key not in st.session_state:
+        st.session_state[pick_key] = labels          # start with every shared portfolio
+    else:                                            # drop portfolios that are no longer shared
+        st.session_state[pick_key] = [l for l in st.session_state[pick_key] if l in opts]
+
+    def _set(value):
+        st.session_state[pick_key] = value
+
     c1, c2 = st.columns([3, 1])
-    picked = c1.multiselect("Portfolios to compare", labels, default=labels[:min(4, len(labels))],
-                            key=f"cmp_pick_{key}", max_selections=6,
-                            help="Pick 2 to 6. Each is analysed in its own currency.")
+    picked = c1.multiselect("Portfolios to compare", labels, key=pick_key,
+                            help="Pick as many as you like (at least 2). Each is analysed in its own currency.")
     period = c2.selectbox("History", list(PERIODS), index=1, key=f"cmp_period_{key}",
                           help="How far back to test each portfolio's current mix. All portfolios use "
                                "exactly the same dates.")
+    b1, b2, _ = st.columns([1, 1, 4])
+    b1.button(f"Select all ({len(labels)})", key=f"cmp_all_{key}", on_click=_set, args=(labels,),
+              icon=":material/select_all:", width="stretch")
+    b2.button("Clear", key=f"cmp_clear_{key}", on_click=_set, args=([],), icon=":material/deselect:",
+              width="stretch")
     if len(picked) < 2:
         st.caption("Pick at least two portfolios.")
         return
@@ -242,13 +260,18 @@ def render(s, ports, px_by, bench_by, key):
     top = wins.index[0]
     tie = (wins == wins.iloc[0]).sum() > 1
     st.markdown("##### Scorecard")
-    cols = st.columns(len(picked))
-    for c, lab in zip(cols, wins.index):
+    st.caption(f"Big number = metrics won out of {len(scored)}, best first. Hover the ⓘ for the full name.")
+    picked = list(wins.index)                        # tables and charts follow the ranking
+    per_row = 3                                      # cards wrap onto new rows, so any number fits
+    cells = []
+    for i in range(0, len(picked), per_row):
+        cells += st.columns(per_row)
+    for c, lab in zip(cells, wins.index):
         p = opts[lab]
         sharpe = table.loc["Sharpe ratio", lab]
-        c.metric(lab, f"{wins[lab]} / {len(scored)} wins",
+        c.metric(lab, f"{wins[lab]} / {len(scored)}",
                  f"{table.loc['Return since start', lab]:+.1%} since start", border=True,
-                 help=f"Metrics where this portfolio is best. Sharpe {_fmt('ratio', sharpe)}; "
+                 help=f"**{lab}**: rank {list(wins.index).index(lab) + 1} of {len(wins)}. Metrics where this portfolio is best. Sharpe {_fmt('ratio', sharpe)}; "
                       f"valued in {p['_ccy']} ({money(p['_value'], ccy=p['_ccy'])} now).")
     if tie:
         st.caption("Tied on number of wins. Look at Sharpe ratio and max drawdown first: that's what "
@@ -275,6 +298,7 @@ def render(s, ports, px_by, bench_by, key):
         shown["Best"] = [(f"Tie ({len(best[n])}, see green)" if len(best[n]) > 1 else best[n][0]) if best[n] else "–"
                          for n in table.index]
         shown["Better if"] = [better_if(n) for n in table.index]
+        shown = shown[["Best", "Better if"] + picked]
         shown.index.name = "Metric"
 
         def highlight(row):
@@ -302,13 +326,13 @@ def render(s, ports, px_by, bench_by, key):
             st.info("Not enough price history to chart these portfolios.")
         else:
             growth = pd.DataFrame({l: 100 * (1 + r.fillna(0)).cumprod() for l, r in rets.items()})
-            st.plotly_chart(plots.line_chart(growth, "Growth of 100 (current mixes, same dates)"), width="stretch")
+            st.plotly_chart(plots.line_chart(growth, "Growth of 100 (current mixes, same dates)", height=420 + _legend_px(growth)), width="stretch")
             dd = pd.DataFrame({l: drawdown((1 + r.fillna(0)).cumprod()) for l, r in rets.items()})
-            st.plotly_chart(plots.line_chart(dd, "Drawdown from peak", pct_y=True, height=320), width="stretch")
+            st.plotly_chart(plots.line_chart(dd, "Drawdown from peak", pct_y=True, height=320 + _legend_px(dd)), width="stretch")
             if len(growth) > 300:
                 roll = pd.DataFrame({l: r.rolling(126).apply(lambda x: (1 + x).prod() - 1, raw=True)
                                      for l, r in rets.items()}).dropna(how="all")
-                st.plotly_chart(plots.line_chart(roll, "Rolling 6-month return", pct_y=True, height=320),
+                st.plotly_chart(plots.line_chart(roll, "Rolling 6-month return", pct_y=True, height=320 + _legend_px(roll)),
                                 width="stretch")
             if len(rets) >= 2:
                 corr = pd.DataFrame(rets).corr()
