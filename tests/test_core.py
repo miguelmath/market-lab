@@ -131,3 +131,73 @@ def test_currency_conversion_handles_pence_and_fx():
     assert out["EXS1.DE"].iloc[0] == pytest.approx(150 * 0.86)
     assert fx.guess_currency("7203.T") == "JPY" and fx.guess_currency("AAPL") == "USD"
     assert fx.guess_currency("VWRL.L") == "GBp" and fx.major("GBp") == ("GBP", 100)
+
+
+# ---------------------------------------------------------------- price freshness
+def test_yahoo_end_includes_today_and_past_end_day():
+    from data.fetch import yahoo_end
+    today = pd.Timestamp.today().normalize()
+    assert yahoo_end(None) is None
+    assert yahoo_end(today) is None                       # today -> up to the latest trade
+    assert yahoo_end(today + pd.Timedelta(days=3)) is None
+    assert yahoo_end("2024-03-01") == "2024-03-02"         # Yahoo's end is exclusive
+
+
+def test_get_prices_asks_yahoo_for_latest_and_cache_expires(monkeypatch, tmp_path):
+    import yfinance as yf
+    from data import cache, fetch
+    monkeypatch.setattr(cache, "CACHE_DIR", tmp_path)
+    calls = []
+
+    def fake(tickers, start=None, end=None, **kw):
+        calls.append(end)
+        idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=30)
+        cols = pd.MultiIndex.from_product([["Close"], tickers])
+        return pd.DataFrame(np.tile(np.linspace(100, 110, 30)[:, None], (1, len(tickers))), index=idx, columns=cols)
+
+    monkeypatch.setattr(yf, "download", fake)
+    px = fetch.get_prices(["SPY", "GLD"], "2024-01-01", pd.Timestamp.today().date())
+    assert calls == [None]
+    assert px.index[-1] == pd.Timestamp.today().normalize()
+    fetch.get_prices(["SPY", "GLD"], "2024-01-01", None)    # served from the 15-minute cache
+    assert len(calls) == 1
+    # an old cache file is ignored
+    import os, time
+    for f in tmp_path.glob("*.csv"):
+        os.utime(f, (time.time() - 3600, time.time() - 3600))
+    fetch.get_prices(["SPY", "GLD"], "2024-01-01", None)
+    assert len(calls) == 2
+
+
+def test_fix_unit_glitches_repairs_pence_pound_spikes():
+    from data.fetch import fix_unit_glitches
+    idx = pd.bdate_range("2024-01-01", periods=40)
+    s = pd.Series(np.linspace(7500, 7700, 40), index=idx)   # pence
+    bad = s.copy()
+    bad.iloc[20] = bad.iloc[20] / 100                       # one day reported in pounds
+    bad.iloc[30] = bad.iloc[30] * 100
+    fixed = fix_unit_glitches(bad.to_frame("VUSA.L"))["VUSA.L"]
+    assert np.allclose(fixed, s)
+    # genuine moves are left alone
+    real = pd.Series(np.r_[np.full(20, 100.0), np.full(20, 140.0)], index=idx).to_frame("X")
+    assert fix_unit_glitches(real).equals(real)
+
+
+def test_currency_lookup_falls_back_to_second_endpoint(monkeypatch):
+    import yfinance as yf
+    from data import fx
+
+    class T:
+        def __init__(self, t):
+            self.t = t
+
+        @property
+        def fast_info(self):
+            raise RuntimeError("rate limited")
+
+        def get_history_metadata(self):
+            return {"currency": "USD"}
+
+    monkeypatch.setattr(yf, "Ticker", T)
+    # CSPX.L trades in dollars in London; the suffix guess (pence) would be 100x wrong
+    assert fx.lookup_currencies(["CSPX.L"]) == {"CSPX.L": "USD"}

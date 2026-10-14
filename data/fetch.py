@@ -13,6 +13,41 @@ import pandas as pd
 from data import cache
 
 
+def is_current(end):
+    """True when the request runs up to today, i.e. it should include the latest prices."""
+    return end is None or pd.Timestamp(end).normalize() >= pd.Timestamp.today().normalize()
+
+
+def yahoo_end(end):
+    """
+    Yahoo treats `end` as EXCLUSIVE, so passing today's date silently drops
+    today's prices. Up to today -> no end at all (Yahoo returns everything up
+    to the latest trade); a past date -> the day after, so that day is included.
+    """
+    if is_current(end):
+        return None
+    return str((pd.Timestamp(end) + pd.Timedelta(days=1)).date())
+
+
+def fix_unit_glitches(prices):
+    """
+    Yahoo occasionally reports a London price in pounds instead of pence (or
+    the reverse) for a day or two: a sudden 100x jump that reverses. Detect
+    points ~100x away from their neighbours and scale them back.
+    """
+    out = prices.copy()
+    for t in out.columns:
+        s = out[t]
+        ref = s.rolling(11, center=True, min_periods=3).median()
+        ratio = s / ref
+        too_big = ratio.between(50, 200)
+        too_small = ratio.between(1 / 200, 1 / 50)
+        if too_big.any() or too_small.any():
+            s = s.where(~too_big, s / 100).where(~too_small, s * 100)
+            out[t] = s
+    return out
+
+
 def get_prices(tickers, start, end=None, use_cache=True):
     """Download adjusted daily closing prices: dates as rows, one column per ticker."""
     import yfinance as yf  # imported here so offline/demo mode works without it
@@ -21,12 +56,15 @@ def get_prices(tickers, start, end=None, use_cache=True):
     if not tickers:
         raise ValueError("No tickers given.")
 
+    current = is_current(end)
+    # recent data is only reused for 15 minutes; past-only history can be kept for a day
     if use_cache:
-        cached = cache.load(tickers, start, end)
+        cached = cache.load(tickers, start, "latest" if current else end,
+                            max_age_hours=0.25 if current else 24)
         if cached is not None:
             return cached
 
-    raw = yf.download(tickers, start=start, end=end, auto_adjust=True,
+    raw = yf.download(tickers, start=start, end=yahoo_end(end), auto_adjust=True,
                       progress=False, threads=True)
     if raw is None or raw.empty:
         raise ValueError(f"No data returned for {tickers}. Check the tickers and dates.")
@@ -45,13 +83,30 @@ def get_prices(tickers, start, end=None, use_cache=True):
     if prices.empty:
         raise ValueError(f"No valid data for any of {tickers}.")
 
-    prices.index = pd.to_datetime(prices.index).tz_localize(None)
-    prices = prices[[t for t in tickers if t in prices.columns]]
+    prices.index = pd.to_datetime(prices.index).tz_localize(None).normalize()
+    prices = prices[~prices.index.duplicated(keep="last")].sort_index()
+    prices = fix_unit_glitches(prices[[t for t in tickers if t in prices.columns]])
     prices.attrs["missing"] = missing
 
     if use_cache:
-        cache.save(prices, tickers, start, end)
+        cache.save(prices, tickers, start, "latest" if current else end)
     return prices
+
+
+def latest_quotes(tickers):
+    """
+    The most recent price of each ticker in its OWN trading currency, with the
+    date it was set: what you'd see on a broker or on finance.yahoo.com.
+    Returns a DataFrame indexed by ticker: Price, Currency (as Yahoo quotes it), As of.
+    """
+    start = str((pd.Timestamp.today() - pd.Timedelta(days=12)).date())
+    px = get_prices(tickers, start, None)
+    rows = {}
+    for t in px.columns:
+        s = px[t].dropna()
+        if len(s):
+            rows[t] = {"Price": float(s.iloc[-1]), "As of": s.index[-1]}
+    return pd.DataFrame.from_dict(rows, orient="index")
 
 
 def get_info(ticker):

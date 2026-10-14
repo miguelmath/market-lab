@@ -12,6 +12,8 @@ by 100 to get pounds.
 
 import pandas as pd
 
+from data.fetch import yahoo_end
+
 CURRENCIES = {
     "GBP": "£", "USD": "$", "EUR": "€", "CHF": "CHF ", "JPY": "¥",
     "CAD": "C$", "AUD": "A$", "HKD": "HK$", "SEK": "SEK ", "INR": "₹",
@@ -60,10 +62,17 @@ def lookup_currencies(tickers):
     for t in tickers:
         ccy = None
         if yf is not None:
-            try:
-                ccy = yf.Ticker(t).fast_info.get("currency")
-            except Exception:
-                ccy = None
+            tk = yf.Ticker(t)
+            # two independent Yahoo endpoints before falling back to a guess: London lines can be
+            # quoted in pence (GBp) or in dollars (e.g. CSPX.L), and a wrong guess is a 100x error
+            for read in (lambda: tk.fast_info.get("currency"),
+                         lambda: tk.get_history_metadata().get("currency")):
+                try:
+                    ccy = read()
+                except Exception:
+                    ccy = None
+                if ccy:
+                    break
         out[t] = ccy or guess_currency(t)
     return out
 
@@ -81,7 +90,7 @@ def download_rates(currencies, base, start, end=None):
         series = None
         for pair, invert in ((f"{c}{base}=X", False), (f"{base}{c}=X", True)):
             try:
-                raw = yf.download(pair, start=start, end=end, auto_adjust=True, progress=False)
+                raw = yf.download(pair, start=start, end=yahoo_end(end), auto_adjust=True, progress=False)
             except Exception:
                 raw = None
             if raw is None or raw.empty:

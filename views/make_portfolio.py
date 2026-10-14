@@ -7,7 +7,7 @@ import config
 from portfolio.optimise import METHOD_HELP, METHODS
 from portfolio.valuation import make_holdings
 from reports import plots
-from ui.common import (all_known_tickers, cur_symbol, ticker_currencies, analyse_button, current_user, get_store, money,
+from ui.common import (all_known_tickers, cur_symbol, ticker_currencies, local_quotes, local_price_text, analyse_button, current_user, get_store, money,
                        page_header, section, settings)
 from ui.portfolio_tools import (fixed_returns, optimal_returns, run_optimiser, stats, style_trades,
                                 trades_table)
@@ -68,6 +68,12 @@ if not assets:
 latest = prices.ffill().iloc[-1]
 CUR = cur_symbol()
 trades_in = ticker_currencies(tuple(assets)) if s.source == "Yahoo Finance" else {t: s.base for t in assets}
+quotes = None
+if s.source == "Yahoo Finance":
+    try:
+        quotes = local_quotes(tuple(assets))
+    except Exception:
+        quotes = None
 
 # --------------------------------------------------------------- 2. amounts
 with st.container(border=True):
@@ -76,17 +82,27 @@ with st.container(border=True):
             "A negative amount means a short position.")
     editor_df = pd.DataFrame({"Amount": [float(b["amounts"].get(t, 0.0)) for t in assets],
                               "Price": [latest[t] for t in assets],
+                              "Own price": [local_price_text(quotes, t) for t in assets],
                               "Trades in": [trades_in.get(t, "") for t in assets]},
                              index=pd.Index(assets, name="Asset"))
     c1, c2 = st.columns([3, 2])
     with c1:
         edited = st.data_editor(
             editor_df, key=f"pf_amounts_{'_'.join(assets)}_{st.session_state.get('pf_version', 0)}",
-            width="stretch", disabled=["Price", "Trades in"],
+            width="stretch", disabled=["Price", "Own price", "Trades in"],
             column_config={"Amount": st.column_config.NumberColumn(f"Amount ({CUR})", step=100.0, format="%.0f"),
                            "Price": st.column_config.NumberColumn(f"Latest price ({CUR})", format="%.2f"),
+                           "Own price": st.column_config.TextColumn(
+                               "Price in own currency", help="The latest price as quoted on its exchange (the "
+                               "number you'd see at your broker or on finance.yahoo.com). London prices quoted in "
+                               "pence are shown in pounds."),
                            "Trades in": st.column_config.TextColumn("Trades in", help="The asset's own currency. "
                                                                     "GBp = pence.")})
+        if quotes is not None and len(quotes):
+            asof = quotes["As of"].max()
+            st.caption(f"Latest prices from Yahoo Finance, {asof:%a %d %b %Y}"
+                       + (" (today: live during market hours, ~15 min delay)" if asof.date() == pd.Timestamp.today().date()
+                          else " (last close: markets closed since)") + ". Refreshed every 15 minutes.")
         cash = st.number_input(f"Cash ({CUR})", value=float(b["cash"]), step=100.0, key="pf_cash")
     amounts = {t: float(edited.loc[t, "Amount"] or 0.0) for t in assets}
     b["amounts"].update(amounts)

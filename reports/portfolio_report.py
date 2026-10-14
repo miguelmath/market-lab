@@ -101,7 +101,7 @@ def build_report(p, prices, bench, bench_name, params, source, owner=None, mc_ho
     if missing:
         rep["notes"].append(f"No price data for {', '.join(missing)}; they are valued at their saved price.")
     px = prices[assets].sort_index().ffill() if assets else prices
-    latest = px.iloc[-1] if len(px) else pd.Series(dtype=float)
+    latest = px.ffill().iloc[-1] if len(px) else pd.Series(dtype=float)
     rep["price_date"] = px.index[-1].strftime("%d %b %Y") if len(px) else "–"
 
     # ---- 1. summary and holdings

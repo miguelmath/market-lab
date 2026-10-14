@@ -117,6 +117,9 @@ tests/                  pytest tests (core maths + every page and flow)
 ## Caveats
 
 * Yahoo Finance is free but unofficial; it occasionally refuses requests from shared servers.
+  Prices include today's (live during market hours, ~15 min delayed) and refresh every 15 minutes;
+  **Refresh prices** in the sidebar fetches them immediately. Portfolio pages show each asset's price in
+  its own currency next to the converted one, so you can check it against your broker.
 * ETFs only exist from their launch date, so early backtests have fewer assets.
 * Sign-in lasts for the browser tab: refreshing the page signs you out.
 * Passwords are stored as salted PBKDF2 hashes, but this is a student project; use a unique password.

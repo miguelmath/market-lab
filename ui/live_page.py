@@ -39,7 +39,7 @@ def page(s):
         table = table.drop(columns="Signal")      # the "signal" is just your weight
     if signal_fn.__name__ in ("tsmom", "combined"):
         for lb in s.params.signal_kwargs.get("lookbacks", ()):
-            table[f"{lb}d return"] = prices.iloc[-1] / prices.iloc[-1 - lb] - 1
+            table[f"{lb}d return"] = prices.ffill().iloc[-1] / prices.ffill().iloc[-1 - lb] - 1
     table["Risk share"] = risk_contributions(w, cov)
 
     gross, net = w.abs().sum(), w.sum()
@@ -69,8 +69,17 @@ def page(s):
     if "holdings" not in st.session_state or set(st.session_state["holdings"].index) != set(w.index):
         st.session_state["holdings"] = pd.DataFrame({"Shares held": 0}, index=w.index)
     held = c1.data_editor(st.session_state["holdings"], key="holdings_editor", width="stretch")
-    orders = shares_to_trade(w, prices.iloc[-1], capital, held["Shares held"])
-    c2.dataframe(orders.style.format({"Weight": "{:+.1%}", "Price": "{:,.2f}",
+    orders = shares_to_trade(w, prices.ffill().iloc[-1], capital, held["Shares held"])
+    if s.source == "Yahoo Finance":
+        try:
+            from ui.common import local_price_text, local_quotes
+            q = local_quotes(tuple(orders.index))
+            orders.insert(orders.columns.get_loc("Price") + 1, "Own-currency price",
+                          [local_price_text(q, t) for t in orders.index])
+        except Exception:
+            pass
+    orders = orders.rename(columns={"Price": f"Price ({s.base})"})
+    c2.dataframe(orders.style.format({"Weight": "{:+.1%}", f"Price ({s.base})": "{:,.2f}",
                                       "Target value": "{:,.0f}"}), width="stretch")
     c2.download_button("Download orders (CSV)", orders.to_csv().encode(),
                        f"orders_{last_date:%Y-%m-%d}.csv", "text/csv")

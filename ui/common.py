@@ -51,19 +51,55 @@ def ticker_currencies(tickers):
     return fx.lookup_currencies(list(tickers))
 
 
-@st.cache_data(show_spinner="Downloading prices…", ttl=3600)
+PRICE_TTL = 15 * 60          # prices are re-downloaded at least every 15 minutes
+
+
+@st.cache_data(show_spinner="Downloading prices…", ttl=PRICE_TTL)
 def load_prices(source, tickers, start, end, csv_bytes=None, base="USD"):
     """Prices converted into the base currency (Yahoo source); other sources are used as given."""
     if source == "Yahoo Finance":
         px = fetch.get_prices(list(tickers), start, end)
         ccys = ticker_currencies(tuple(px.columns))
         converted, _ = fx.to_base(px, base, start, end, currencies=ccys)
-        return converted.dropna(how="all")
+        # different exchanges have different holidays: carry each asset's last price over its own
+        # market's closed days (never before its first price, never more than a week)
+        converted = converted.dropna(how="all").ffill(limit=5)
+        converted.attrs["loaded_at"] = pd.Timestamp.now(tz="Europe/London")
+        return converted
     if source == "Upload CSV":
         df = fetch.load_csv(io.BytesIO(csv_bytes))
         df = df.loc[start:end] if end else df.loc[start:]
         return df[[t for t in tickers if t in df.columns]] if tickers else df
     return fetch.synthetic_prices(list(tickers), start, end)
+
+
+@st.cache_data(show_spinner=False, ttl=PRICE_TTL)
+def local_quotes(tickers):
+    """Latest price of each ticker in its own currency (pence shown as pounds), with its date."""
+    q = fetch.latest_quotes(list(tickers))
+    if not len(q):
+        return q
+    ccys = ticker_currencies(tuple(q.index))
+    out = []
+    for tk, row in q.iterrows():
+        major_ccy, div = fx.major(ccys.get(tk, "USD"))
+        out.append({"Asset": tk, "Local price": row["Price"] / div, "Currency": major_ccy, "As of": row["As of"]})
+    return pd.DataFrame(out).set_index("Asset")
+
+
+def local_price_text(quotes, ticker):
+    if quotes is None or ticker not in getattr(quotes, "index", []):
+        return "–"
+    r = quotes.loc[ticker]
+    return f"{fx.symbol(r['Currency'])}{r['Local price']:,.2f}"
+
+
+def refresh_prices():
+    """Throw away every cached price and exchange rate so the next load is fresh from Yahoo."""
+    from data import cache
+    for fn in (load_prices, latest_rate, local_quotes):
+        fn.clear()
+    cache.clear()
 
 
 def params_to_dict(p):
@@ -153,7 +189,7 @@ def money(x, signed=False, ccy=None):
     return f"{sign}{cur_symbol(ccy)}{abs(x):,.0f}"
 
 
-@st.cache_data(show_spinner=False, ttl=3600)
+@st.cache_data(show_spinner=False, ttl=PRICE_TTL)
 def latest_rate(ccy, base, source):
     """How many units of `base` one unit of `ccy` buys today (1.0 offline)."""
     if ccy == base or source != "Yahoo Finance":
@@ -329,6 +365,12 @@ def sidebar():
                         format_func=lambda c: f"{c} ({fx.symbol(c).strip()})",
                         help="Every price, amount and return is converted into this currency, so foreign "
                              "assets include the effect of exchange-rate moves.")
+    rc1, rc2 = sb.columns([1, 1], vertical_alignment="center")
+    if rc1.button("Refresh prices", icon=":material/refresh:", key="refresh_prices", width="stretch",
+                  help="Prices update by themselves every 15 minutes. Click to fetch the latest right now."):
+        refresh_prices()
+        st.toast("Prices refreshed from Yahoo Finance.", icon=":material/check_circle:")
+    rc2.caption("Auto-updates every 15 min")
 
     # ---- data -----------------------------------------------------------
     csv_bytes = None
@@ -348,7 +390,12 @@ def sidebar():
         benchmark = st.text_input("Benchmark", config.BENCHMARK).strip().upper()
         c1, c2 = st.columns(2)
         start = c1.date_input("History from", pd.Timestamp(config.START_DATE), min_value=pd.Timestamp("1990-01-01"))
-        end = c2.date_input("To", pd.Timestamp.today())
+        today = pd.Timestamp.today().date()
+        st.session_state.setdefault("_end_default", today)
+        end = c2.date_input("To", today, help="Leave as today to always use the latest prices.")
+        # left at its default (even if the tab was opened yesterday) -> always the latest prices
+        if end == st.session_state["_end_default"] or end >= today:
+            end = None
     requested = [t.strip().upper() for t in raw.split(",") if t.strip()]
     if weights:
         requested = list(weights)
@@ -410,7 +457,7 @@ def sidebar():
     if source.startswith("Synthetic"):
         sb.warning("Synthetic demo data: results are meaningless for real decisions.", icon=":material/science:")
 
-    return Settings(source, requested, str(start), str(end), benchmark, strategy, params,
+    return Settings(source, requested, str(start), (str(end) if end else None), benchmark, strategy, params,
                     str(trade_start) if trade_start else None, csv_bytes, subject_label, weights, base)
 
 

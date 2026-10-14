@@ -10,7 +10,7 @@ from portfolio.optimise import METHOD_HELP, METHODS
 from portfolio.valuation import make_holdings, value_holdings
 from reports import plots
 from reports.portfolio_report import build_report, render_html
-from ui.common import (analyse_button, get_store, latest_rate, money, page_header, params_from_dict,
+from ui.common import (analyse_button, get_store, latest_rate, local_price_text, local_quotes, money, page_header, params_from_dict,
                        params_to_dict, require_user, settings)
 from ui.portfolio_tools import run_optimiser, style_trades, trades_table
 
@@ -90,7 +90,14 @@ with st.container(border=True):
     tab_hold, tab_adj, tab_report, tab_manage = st.tabs(["Holdings", "Suggested adjustments", "Report", "Manage"])
 
     with tab_hold:
-        table = p["_table"]
+        table = p["_table"].copy()
+        if len(table) and s.source == "Yahoo Finance":
+            try:
+                q = local_quotes(tuple(table.index))
+                table.insert(table.columns.get_loc("Price now") + 1, "Own-currency price",
+                             [local_price_text(q, t) for t in table.index])
+            except Exception:
+                pass
         if len(table):
             c1, c2 = st.columns([3, 2])
             c1.dataframe(table.style.format({
@@ -102,8 +109,9 @@ with st.container(border=True):
             if p["cash"] > 0:
                 alloc["Cash"] = p["cash"]
             c2.plotly_chart(plots.donut(alloc), width="stretch")
-        st.caption(f"Kept in {ccy}. Cash: {money(p['cash'], ccy=ccy)}. Prices from {latest.name:%d %b %Y}."
-                   if len(latest) else "")
+        st.caption(f"Kept in {ccy}: *Price now* is converted into {ccy}; *Own-currency price* is the price on its "
+                   f"exchange. Cash: {money(p['cash'], ccy=ccy)}. Prices from {latest.name:%a %d %b %Y}, "
+                   "refreshed every 15 minutes." if len(latest) else "")
 
     with tab_adj:
         saved_method = p["settings"].get("method", "signals")
